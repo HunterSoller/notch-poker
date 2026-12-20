@@ -1,0 +1,5 @@
+.build/
+.DS_Store
+NotchDeck.app/
+NotchDeck.zip
+*.swp
