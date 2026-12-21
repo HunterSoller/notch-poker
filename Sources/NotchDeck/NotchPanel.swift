@@ -2,7 +2,6 @@ import AppKit
 import Combine
 import SwiftUI
 
-/// Exact geometry of the MacBook hardware notch (or top-center pill fallback on external displays).
 struct NotchMetrics: Equatable {
     var screenFrame: CGRect
     var notchCenterX: CGFloat
@@ -48,7 +47,6 @@ struct NotchMetrics: Equatable {
     }
 }
 
-/// Transparent, borderless, non-activating panel living seamlessly inside the notch.
 final class NotchWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
@@ -80,25 +78,47 @@ final class NotchController: ObservableObject {
     @Published var isExpanded: Bool = false
     @Published var isHoveringNotch: Bool = false
     @Published var isPinned: Bool = false
+    @Published var isResizing: Bool = false
     @Published var isMuted: Bool = SoundEngine.shared.isMuted
     @Published var metrics: NotchMetrics
 
-    let poker = HoldemEngine()
+    // User-draggable height (smoothly grows width too for a roomier casino arcade!)
+    @Published var userHeight: CGFloat {
+        didSet {
+            UserDefaults.standard.set(Double(userHeight), forKey: "notchcasino.height")
+        }
+    }
 
-    // Compact Apple Dynamic Island size tailored for competitive 1v1 Texas Hold'em
-    let hostWidth: CGFloat = 500
-    let hostHeight: CGFloat = 318
-    let expandedWidth: CGFloat = 462
-    let expandedHeight: CGFloat = 286
+    let store = CasinoStore()
+    let poker: HoldemEngine
+
+    let minExpandedHeight: CGFloat = 312
+    let maxExpandedHeight: CGFloat = 456
+    let hostWidth: CGFloat = 600
+    let hostHeight: CGFloat = 488
+
+    var expandedHeight: CGFloat {
+        min(maxExpandedHeight, max(minExpandedHeight, userHeight))
+    }
+
+    var expandedWidth: CGFloat {
+        let progress = (expandedHeight - minExpandedHeight) / max(1, (maxExpandedHeight - minExpandedHeight))
+        return 484 + progress * 76 // smoothly scales 484 → 560 pt as you pull down!
+    }
 
     var window: NotchWindow?
     private var trackingTimer: Timer?
     private var hoverOpenWork: DispatchWorkItem?
     private var collapseWork: DispatchWorkItem?
     private var screenObserver: NSObjectProtocol?
+    private var dragStartHeight: CGFloat?
 
     init() {
+        let savedH = UserDefaults.standard.double(forKey: "notchcasino.height")
+        self.userHeight = savedH > 200 ? CGFloat(savedH) : 332
         self.metrics = NotchMetrics.measure(screen: Self.preferredScreen())
+        self.poker = HoldemEngine()
+        self.poker.attachStore(store)
     }
 
     static func preferredScreen() -> NSScreen {
@@ -173,11 +193,34 @@ final class NotchController: ObservableObject {
         )
     }
 
+    func updateDragResize(translationY: CGFloat) {
+        if dragStartHeight == nil {
+            dragStartHeight = expandedHeight
+            isResizing = true
+            collapseWork?.cancel()
+            collapseWork = nil
+        }
+        let target = (dragStartHeight ?? expandedHeight) + translationY
+        userHeight = min(maxExpandedHeight, max(minExpandedHeight, target))
+    }
+
+    func endDragResize() {
+        dragStartHeight = nil
+        isResizing = false
+    }
+
+    func resetSize() {
+        withAnimation(.spring(response: 0.28, dampingFraction: 0.78)) {
+            userHeight = 332
+        }
+    }
+
     private func evaluateMouseLocation() {
+        if isResizing { return }
         let mouse = NSEvent.mouseLocation
 
         if isExpanded {
-            let keepOpenRect = expandedGlobalRect.insetBy(dx: -16, dy: -14)
+            let keepOpenRect = expandedGlobalRect.insetBy(dx: -18, dy: -18)
             if keepOpenRect.contains(mouse) {
                 collapseWork?.cancel()
                 collapseWork = nil
@@ -188,7 +231,7 @@ final class NotchController: ObservableObject {
                         Task { @MainActor in self?.collapse() }
                     }
                     collapseWork = work
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: work)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.42, execute: work)
                 }
             }
         } else {
@@ -236,7 +279,7 @@ final class NotchController: ObservableObject {
         hoverOpenWork = nil
         collapseWork?.cancel()
         collapseWork = nil
-        if isPinned && !force { return }
+        if (isPinned || isResizing) && !force { return }
         guard isExpanded else { return }
         SoundEngine.shared.playDrawerClose()
         withAnimation(Theme.drawerClose) {

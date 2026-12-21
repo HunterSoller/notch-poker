@@ -172,9 +172,14 @@ final class HoldemEngine: ObservableObject {
     private var actionsThisStreet: Int = 0
     private var raisesThisStreet: Int = 0
     private var rivalTask: Task<Void, Never>?
+    private weak var casinoStore: CasinoStore?
 
     init() {
         startMatch(rivalIdx: 0, playSound: false)
+    }
+
+    func attachStore(_ store: CasinoStore) {
+        self.casinoStore = store
     }
 
     var rival: RivalProfile {
@@ -553,9 +558,12 @@ final class HoldemEngine: ObservableObject {
                 resultDeltaPositive = true
             }
             playerChips += pot
+            // Reward wins directly into your shared Casino Wallet so Hold'em unlocks more games!
+            casinoStore?.awardWin(max(20, pot / 2), netLabel: "+$\(max(20, pot / 2)) Bank")
             SoundEngine.shared.playCashOut()
         } else {
             rivalChips += pot
+            casinoStore?.registerLoss(amount: 0)
             shakeTrigger += 1.4
             SoundEngine.shared.playBust()
         }
@@ -566,13 +574,15 @@ final class HoldemEngine: ObservableObject {
         if rivalChips <= 0 {
             knockouts += 1
             PokerStats.recordKnockout(rivalIndex: rivalIndex)
+            let koBonus = [250, 400, 600, 1000][min(rivalIndex, 3)]
+            casinoStore?.awardWin(koBonus, netLabel: "KO +$\(koBonus)!")
             if rivalIndex + 1 >= RivalProfile.ladder.count {
                 outcome = .champion
-                statusText = "CHAMPION! You busted \(rival.name)!"
+                statusText = "CHAMPION! +$\(koBonus) bonus!"
             } else {
                 outcome = .rivalBusted
                 let nextName = RivalProfile.ladder[rivalIndex + 1].name
-                statusText = "\(rival.name) is broke! Next: \(nextName)"
+                statusText = "\(rival.name) busted (+$\(koBonus))! Next: \(nextName)"
             }
             SoundEngine.shared.playStageClear()
         } else if playerChips <= 0 {

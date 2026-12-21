@@ -181,4 +181,40 @@ final class SoundEngine {
         }
         playSamples(out)
     }
+
+    func playSlotTick() {
+        playSamples(synthTone(freqStart: 640, freqEnd: 520, duration: 0.025, volume: 0.13, wave: "triangle"))
+    }
+
+    func playSlotStop(index: Int) {
+        let f = [320.0, 380.0, 460.0][min(index, 2)]
+        playSamples(synthTone(freqStart: f, freqEnd: f * 0.65, duration: 0.065, volume: 0.26, wave: "triangle"))
+    }
+
+    func playPegBounce(intensity: Double = 1.0) {
+        let f = Double.random(in: 540...860)
+        playSamples(synthTone(freqStart: f, freqEnd: f * 0.72, duration: 0.035, volume: 0.15 * min(1.0, intensity), wave: "sine"))
+    }
+
+    func playCrashBoom() {
+        let total = Int(sampleRate * 0.36)
+        var out = [Float](repeating: 0, count: total)
+        let bass = synthTone(freqStart: 180, freqEnd: 46, duration: 0.34, volume: 0.35, wave: "triangle")
+        let noise = synthCardFlick(duration: 0.26, volume: 0.55)
+        for i in 0..<min(total, bass.count) { out[i] += bass[i] }
+        for i in 0..<min(total, noise.count) { out[i] += noise[i] }
+        playSamples(out)
+    }
+
+    func playUnlockFanfare() {
+        let notes = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98]
+        let total = Int(sampleRate * 0.58)
+        var out = [Float](repeating: 0, count: total)
+        for (idx, f) in notes.enumerated() {
+            let start = Int(Double(idx) * 0.062 * sampleRate)
+            let tone = synthTone(freqStart: f, freqEnd: f * 1.02, duration: 0.22, volume: 0.24, wave: "triangle")
+            for i in 0..<tone.count where start + i < total { out[start + i] += tone[i] }
+        }
+        playSamples(out)
+    }
 }

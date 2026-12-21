@@ -33,14 +33,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func setupMenuBar() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         if let button = item.button {
-            let img = NSImage(systemSymbolName: "suit.spade.fill", accessibilityDescription: "Notch Poker")
+            let img = NSImage(systemSymbolName: "suit.spade.fill", accessibilityDescription: "Notch Casino")
             img?.isTemplate = true
             button.image = img
-            button.toolTip = "Notch Poker — Hover the MacBook notch to play"
+            button.toolTip = "Notch Casino — Hover the MacBook notch to play"
         }
 
         let menu = NSMenu()
-        let openItem = NSMenuItem(title: "Toggle Notch Poker", action: #selector(toggleOpen), keyEquivalent: "o")
+        let openItem = NSMenuItem(title: "Toggle Notch Casino", action: #selector(toggleOpen), keyEquivalent: "o")
         openItem.target = self
         menu.addItem(openItem)
 
@@ -48,17 +48,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         pinItem.target = self
         menu.addItem(pinItem)
 
+        let sizeItem = NSMenuItem(title: "Reset Drawer Size", action: #selector(resetSize), keyEquivalent: "0")
+        sizeItem.target = self
+        menu.addItem(sizeItem)
+
         let muteItem = NSMenuItem(title: "Toggle Sound", action: #selector(toggleMute), keyEquivalent: "m")
         muteItem.target = self
         menu.addItem(muteItem)
 
         menu.addItem(NSMenuItem.separator())
 
-        let resetItem = NSMenuItem(title: "Restart Ladder", action: #selector(newRun), keyEquivalent: "r")
+        let resetItem = NSMenuItem(title: "Restart Hold'em Ladder", action: #selector(newRun), keyEquivalent: "r")
         resetItem.target = self
         menu.addItem(resetItem)
 
-        let quitItem = NSMenuItem(title: "Quit Notch Poker", action: #selector(quitApp), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "Quit Notch Casino", action: #selector(quitApp), keyEquivalent: "q")
         quitItem.target = self
         menu.addItem(quitItem)
 
@@ -75,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func togglePin() { controller.togglePin() }
+    @objc private func resetSize() { controller.resetSize() }
     @objc private func toggleMute() { controller.toggleMute() }
     @objc private func newRun() {
         controller.poker.startMatch(rivalIdx: 0)
