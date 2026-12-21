@@ -558,12 +558,21 @@ final class HoldemEngine: ObservableObject {
                 resultDeltaPositive = true
             }
             playerChips += pot
-            // Reward wins directly into your shared Casino Wallet so Hold'em unlocks more games!
-            casinoStore?.awardWin(max(20, pot / 2), netLabel: "+$\(max(20, pot / 2)) Bank")
+            // Tougher real stakes: winning a pot feeds 1/3 into your Casino Wallet
+            let bankGain = max(15, pot / 3)
+            casinoStore?.awardWin(bankGain, netLabel: "+$\(bankGain) Bank")
             SoundEngine.shared.playCashOut()
         } else {
             rivalChips += pot
-            casinoStore?.registerLoss(amount: 0)
+            // Losing a Hold'em pot hurts your Casino Wallet too!
+            let penalty = min(playerBet, 60)
+            if penalty > 0, let store = casinoStore {
+                let actual = min(store.bankroll, penalty)
+                store.bankroll -= actual
+                store.registerLoss(amount: actual)
+            } else {
+                casinoStore?.registerLoss(amount: 0)
+            }
             shakeTrigger += 1.4
             SoundEngine.shared.playBust()
         }

@@ -15,7 +15,7 @@ struct DiceGameView: View {
     }
 
     private var multiplier: Double {
-        98.0 / winChance
+        92.0 / winChance // Tighter ~8% casino edge!
     }
 
     var body: some View {
@@ -375,7 +375,7 @@ struct LimboGameView: View {
         displayMult = 1.00
 
         let r = Double.random(in: 0.001...0.999)
-        let result = min(250.0, max(1.00, 0.97 / (1.0 - r)))
+        let result = min(250.0, max(1.00, 0.91 / (1.0 - r))) // Real casino edge — creates killer near-misses!
         let won = result >= targetMult
 
         Task { @MainActor in

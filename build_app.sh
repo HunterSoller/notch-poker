@@ -52,6 +52,8 @@ cat > "$CONTENTS_DIR/Info.plist" << 'EOF'
     <string>14.0</string>
     <key>LSUIElement</key>
     <true/>
+    <key>NSCameraUsageDescription</key>
+    <string>Notch Casino uses your camera locally to count 10 real push-ups when you run out of money. No video is ever saved or uploaded.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSPrincipalClass</key>
@@ -169,7 +171,18 @@ SWIFT
 iconutil -c icns "$ICONSET_DIR" -o "$RESOURCES_DIR/AppIcon.icns"
 rm -rf "$ICONSET_DIR"
 
-echo "Signing $APP_BUNDLE (ad-hoc)..."
-codesign --force --deep --sign - "$APP_BUNDLE"
+echo "Signing $APP_BUNDLE (ad-hoc with camera entitlement)..."
+ENTITLEMENTS_PLIST="$PROJECT_DIR/.build/NotchDeck.entitlements"
+cat > "$ENTITLEMENTS_PLIST" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.device.camera</key>
+    <true/>
+</dict>
+</plist>
+EOF
+codesign --force --deep --entitlements "$ENTITLEMENTS_PLIST" --sign - "$APP_BUNDLE"
 
 echo "Done! Built $APP_BUNDLE"

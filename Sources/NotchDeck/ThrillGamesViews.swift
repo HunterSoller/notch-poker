@@ -27,7 +27,7 @@ final class CrashModel: ObservableObject {
         isFlying = true
 
         let r = Double.random(in: 0.001...0.999)
-        crashPoint = min(35.0, max(1.06, 0.96 / (1.0 - r)))
+        crashPoint = min(35.0, max(1.01, 0.90 / (1.0 - r))) // Real ~10% house edge + occasional brutal instant crashes!
 
         SoundEngine.shared.playDrawerOpen()
         timer?.invalidate()

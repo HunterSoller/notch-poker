@@ -143,10 +143,10 @@ struct SlotsGameView: View {
 
     private func weightedSymbol() -> String {
         let r = Int.random(in: 0..<100)
-        if r < 27 { return "🍒" }
-        if r < 52 { return "🍋" }
-        if r < 70 { return "🔔" }
-        if r < 84 { return "⭐️" }
+        if r < 24 { return "🍒" }
+        if r < 46 { return "🍋" }
+        if r < 66 { return "🔔" }
+        if r < 82 { return "⭐️" }
         if r < 94 { return "💎" }
         return "7️⃣"
     }
@@ -155,9 +155,9 @@ struct SlotsGameView: View {
         if res[0] == res[1] && res[1] == res[2] {
             let mult: Int
             switch res[0] {
-            case "7️⃣": mult = 25
-            case "💎": mult = 12
-            case "⭐️": mult = 8
+            case "7️⃣": mult = 40
+            case "💎": mult = 16
+            case "⭐️": mult = 10
             case "🔔": mult = 6
             case "🍋": mult = 5
             default: mult = 4
@@ -168,15 +168,21 @@ struct SlotsGameView: View {
             spinShake += 1.5
             statusLine = "JACKPOT! \(res[0]) \(mult)× → +$\(payout)!"
             SoundEngine.shared.playStageClear()
-        } else if res[0] == res[1] || res[1] == res[2] || res[0] == res[2] {
-            let payout = bet * 2
+        } else if res[0] == res[1] {
+            // Only adjacent left pair pays 1.5× (realistic tight casino near-miss feel!)
+            let payout = Int((Double(bet) * 1.5).rounded())
             store.awardWin(payout, netLabel: "+$\(payout)")
             winGlow = true
-            statusLine = "Pair! 2× → +$\(payout)"
+            statusLine = "Near miss! Left pair 1.5× → $\(payout)"
             SoundEngine.shared.playCashOut()
+        } else if res[0] == res[2] || res[1] == res[2] {
+            store.registerLoss(amount: bet)
+            statusLine = "So close! Missed the line · -$\(bet)"
+            SoundEngine.shared.playBust()
         } else {
             store.registerLoss(amount: bet)
-            statusLine = "No match · Try again!"
+            statusLine = "No match · -$\(bet)"
+            SoundEngine.shared.playBust()
         }
     }
 }
@@ -420,7 +426,7 @@ struct MinesGameView: View {
         guard !revealed.isEmpty else { return 1.0 }
         let total = 16.0
         let safe = total - Double(bombCount)
-        var mult = 0.96
+        var mult = 0.90 // sharper casino house edge — greed gets punished!
         for i in 0..<revealed.count {
             mult *= (total - Double(i)) / max(1.0, safe - Double(i))
         }

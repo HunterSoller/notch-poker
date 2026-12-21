@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// Draggable, Apple-style Dynamic Island Casino housing 7 games + unlockable Game Dock.
+/// Apple-style Dynamic Island Casino with a 13-game Home Grid Hub, draggable resize,
+/// and camera-verified 10-push-up bailout when broke.
 struct NotchRootView: View {
     @ObservedObject var controller: NotchController
     @ObservedObject var store: CasinoStore
@@ -42,7 +43,11 @@ struct NotchRootView: View {
                             .stroke(
                                 controller.isExpanded
                                     ? LinearGradient(
-                                        colors: [.clear, .white.opacity(0.14), store.activeGame.accent.opacity(0.28)],
+                                        colors: [
+                                            .clear,
+                                            .white.opacity(0.14),
+                                            (store.isBroke ? Theme.multCoral : store.activeGame.accent).opacity(0.32)
+                                        ],
                                         startPoint: .top,
                                         endPoint: .bottom
                                     )
@@ -50,7 +55,7 @@ struct NotchRootView: View {
                                         colors: [
                                             .clear,
                                             (controller.isHoveringNotch || controller.hasActiveRunHint)
-                                                ? Theme.holdAmber.opacity(controller.isHoveringNotch ? 0.65 : 0.30)
+                                                ? (store.isBroke ? Theme.multCoral : Theme.holdAmber).opacity(controller.isHoveringNotch ? 0.65 : 0.30)
                                                 : .clear
                                         ],
                                         startPoint: .top,
@@ -68,9 +73,7 @@ struct NotchRootView: View {
                 if controller.isExpanded {
                     VStack(spacing: 5) {
                         headerBar
-                        gameDockStrip
 
-                        // Active Casino Game Stage (or Lock Unlock Prompt!)
                         ZStack {
                             RoundedRectangle(cornerRadius: 14, style: .continuous)
                                 .fill(
@@ -85,20 +88,29 @@ struct NotchRootView: View {
                                         .stroke(Theme.hairline, lineWidth: 0.8)
                                 )
 
-                            if let locked = store.pendingUnlockGame {
-                                unlockOverlay(for: locked)
-                                    .transition(.opacity.combined(with: .scale(scale: 0.95)))
-                            } else {
-                                activeGameView
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 7)
-                                    .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                            Group {
+                                if store.showPushUpBailout || (store.isBroke && store.pendingUnlockGame == nil && !store.showGrid) {
+                                    PushUpBailoutView(store: store)
+                                        .padding(10)
+                                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                                } else if let locked = store.pendingUnlockGame {
+                                    unlockOverlay(for: locked)
+                                        .transition(.opacity.combined(with: .scale(scale: 0.95)))
+                                } else if store.showGrid {
+                                    homeGridHub
+                                        .padding(9)
+                                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                                } else {
+                                    activeGameView
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 7)
+                                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                                }
                             }
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-                        // Sleek bottom pill grab handle — drag down to expand the casino!
                         resizeHandle
                     }
                     .padding(.top, controller.metrics.collapsedHeight + 3)
@@ -118,64 +130,80 @@ struct NotchRootView: View {
         .frame(width: controller.hostWidth, height: controller.hostHeight, alignment: .top)
     }
 
-    // MARK: - Top Header Bar
+    // MARK: - Header Bar
 
     private var headerBar: some View {
-        HStack(spacing: 6) {
-            HStack(spacing: 4) {
-                Text("🎰")
-                    .font(.system(size: 10.5))
-                Text("Notch Casino")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundColor(.white.opacity(0.94))
-                Text("\(store.unlockedCount)/\(CasinoGame.allCases.count)")
-                    .font(.system(size: 8.5, weight: .black, design: .rounded))
-                    .foregroundColor(.white.opacity(0.45))
-                    .monospacedDigit()
-            }
-
-            // Glowing shared bankroll wallet pill
-            HStack(spacing: 4) {
-                Text("$\(store.bankroll)")
-                    .font(.system(size: 10.5, weight: .black, design: .rounded))
-                    .foregroundColor(Theme.holdAmber)
-                    .monospacedDigit()
-                    .contentTransition(.numericText())
-
-                if store.streak >= 2 {
-                    Text("🔥\(store.streak)")
-                        .font(.system(size: 8.5, weight: .black, design: .rounded))
-                        .foregroundColor(Theme.multCoral)
+        HStack(spacing: 5) {
+            if !store.showGrid || store.showPushUpBailout || store.pendingUnlockGame != nil {
+                Button {
+                    store.openGrid()
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "square.grid.2x2.fill")
+                            .font(.system(size: 8.5, weight: .bold))
+                        Text("Grid")
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                    }
+                    .foregroundColor(.white.opacity(0.9))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(Color.white.opacity(0.11)))
+                }
+                .buttonStyle(.plain)
+            } else {
+                HStack(spacing: 4) {
+                    Text("🎰")
+                        .font(.system(size: 10.5))
+                    Text("Notch Casino")
+                        .font(.system(size: 11, weight: .bold, design: .rounded))
+                        .foregroundColor(.white.opacity(0.94))
                 }
             }
-            .padding(.horizontal, 7.5)
+
+            // Shared Bankroll Wallet Pill
+            HStack(spacing: 3.5) {
+                Text("$\(store.bankroll)")
+                    .font(.system(size: 10.5, weight: .black, design: .rounded))
+                    .foregroundColor(store.isBroke ? Theme.multCoral : Theme.holdAmber)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+            }
+            .padding(.horizontal, 7)
             .padding(.vertical, 2)
             .background(
                 Capsule()
-                    .fill(Theme.holdAmber.opacity(0.14))
-                    .overlay(Capsule().stroke(Theme.holdAmber.opacity(0.35), lineWidth: 0.8))
+                    .fill((store.isBroke ? Theme.multCoral : Theme.holdAmber).opacity(0.15))
+                    .overlay(Capsule().stroke((store.isBroke ? Theme.multCoral : Theme.holdAmber).opacity(0.40), lineWidth: 0.8))
             )
+
+            // Persistent Push-Up Sweat Counter
+            if store.totalPushUps > 0 {
+                Text("💪\(store.totalPushUps)")
+                    .font(.system(size: 8.8, weight: .black, design: .rounded))
+                    .foregroundColor(Theme.drawMint)
+            }
 
             if let flash = store.lastFlash {
                 Text(flash)
-                    .font(.system(size: 9, weight: .black, design: .rounded))
+                    .font(.system(size: 8.5, weight: .black, design: .rounded))
                     .foregroundColor(store.lastFlashPositive ? Theme.drawMint : Theme.multCoral)
-                    .transition(.scale.combined(with: .opacity))
                     .lineLimit(1)
-            } else if store.bankroll < 10 {
-                Button("+$250") {
-                    store.claimBailout()
-                }
-                .font(.system(size: 8.5, weight: .black, design: .rounded))
-                .foregroundColor(.black)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Theme.drawMint))
-                .buttonStyle(.plain)
-                .help("Free refill when broke!")
             }
 
             Spacer()
+
+            // Broke shortcut → Push-Up Camera!
+            if store.isBroke && !store.showPushUpBailout {
+                Button("💪 10 = $100") {
+                    store.openPushUpBailout()
+                }
+                .font(.system(size: 8.5, weight: .black, design: .rounded))
+                .foregroundColor(.white)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 2.5)
+                .background(Capsule().fill(Theme.multCoral))
+                .buttonStyle(.plain)
+            }
 
             HStack(spacing: 3) {
                 iconButton(
@@ -200,67 +228,113 @@ struct NotchRootView: View {
                 ) { controller.collapse(force: true) }
             }
         }
-        .frame(height: 19)
+        .frame(height: 20)
         .padding(.horizontal, 2)
     }
 
-    // MARK: - Unlockable Scrollable Game Dock Strip
+    // MARK: - Home Grid Hub (All 13 Games at One Glance!)
 
-    private var gameDockStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                ForEach(CasinoGame.allCases) { game in
-                    let unlocked = store.isUnlocked(game)
-                    let selected = (store.pendingUnlockGame == nil && store.activeGame == game) || store.pendingUnlockGame == game
-                    let affordable = store.canUnlock(game)
+    private var homeGridHub: some View {
+        VStack(spacing: 6) {
+            HStack {
+                Text("Unlocked \(store.unlockedCount)/\(CasinoGame.allCases.count)")
+                    .font(.system(size: 9, weight: .black, design: .rounded))
+                    .foregroundColor(.white.opacity(0.60))
 
-                    Button {
-                        store.selectGame(game)
-                    } label: {
-                        HStack(spacing: 2.5) {
-                            Text(game.emoji)
-                                .font(.system(size: 9.5))
-                                .opacity(unlocked ? 1 : 0.65)
-                            if unlocked {
-                                Text(game.title)
-                                    .font(.system(size: 8.8, weight: .black, design: .rounded))
-                                    .foregroundColor(selected ? .black : .white.opacity(0.84))
-                                    .lineLimit(1)
-                            } else {
-                                Image(systemName: affordable ? "lock.open.fill" : "lock.fill")
-                                    .font(.system(size: 7.5, weight: .bold))
-                                    .foregroundColor(affordable ? Theme.holdAmber : .white.opacity(0.42))
-                                Text("$\(game.unlockCost)")
-                                    .font(.system(size: 8, weight: .bold, design: .rounded))
-                                    .foregroundColor(affordable ? Theme.holdAmber : .white.opacity(0.42))
-                                    .monospacedDigit()
-                            }
-                        }
-                        .padding(.horizontal, 7.5)
-                        .padding(.vertical, 3.5)
-                        .background(
-                            Capsule()
-                                .fill(
-                                    selected
-                                        ? (unlocked ? game.accent : Color.white.opacity(0.18))
-                                        : (affordable ? Theme.holdAmber.opacity(0.14) : Color.white.opacity(0.06))
-                                )
-                                .overlay(
-                                    Capsule()
-                                        .stroke(
-                                            affordable && !selected ? Theme.holdAmber.opacity(0.68) : Color.clear,
-                                            lineWidth: 1
-                                        )
-                                )
-                        )
+                if store.totalBusts > 0 {
+                    Text("· Busts \(store.totalBusts)")
+                        .font(.system(size: 9, weight: .semibold, design: .rounded))
+                        .foregroundColor(Theme.multCoral.opacity(0.85))
+                }
+
+                Spacer()
+
+                if store.isBroke {
+                    Button("Broke! Do 10 Push-Ups → $100") {
+                        store.openPushUpBailout()
                     }
+                    .font(.system(size: 9, weight: .black, design: .rounded))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 2.5)
+                    .background(Capsule().fill(Theme.multCoral))
                     .buttonStyle(.plain)
-                    .help(unlocked ? game.pitch : "Unlock \(game.title) for $\(game.unlockCost)")
+                } else {
+                    Text("Best $\(store.biggestWin)")
+                        .font(.system(size: 9, weight: .bold, design: .rounded))
+                        .foregroundColor(Theme.holdAmber.opacity(0.85))
+                        .monospacedDigit()
                 }
             }
-            .padding(.horizontal, 1)
+
+            let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 5)
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVGrid(columns: columns, spacing: 6) {
+                    ForEach(CasinoGame.allCases) { game in
+                        let unlocked = store.isUnlocked(game)
+                        let affordable = store.canUnlock(game)
+
+                        Button {
+                            store.selectGame(game)
+                        } label: {
+                            VStack(spacing: 2.5) {
+                                ZStack(alignment: .topTrailing) {
+                                    Text(game.emoji)
+                                        .font(.system(size: 19))
+                                        .opacity(unlocked ? 1 : 0.45)
+
+                                    if !unlocked {
+                                        Image(systemName: affordable ? "lock.open.fill" : "lock.fill")
+                                            .font(.system(size: 7.5, weight: .bold))
+                                            .foregroundColor(affordable ? Theme.holdAmber : .white.opacity(0.55))
+                                            .offset(x: 6, y: -2)
+                                    }
+                                }
+
+                                Text(game.title)
+                                    .font(.system(size: 8.8, weight: .black, design: .rounded))
+                                    .foregroundColor(unlocked ? .white : .white.opacity(0.55))
+                                    .lineLimit(1)
+
+                                if !unlocked {
+                                    Text("$\(game.unlockCost)")
+                                        .font(.system(size: 7.5, weight: .black, design: .rounded))
+                                        .foregroundColor(affordable ? Theme.holdAmber : .white.opacity(0.38))
+                                        .monospacedDigit()
+                                } else {
+                                    Text("PLAY")
+                                        .font(.system(size: 7, weight: .black, design: .rounded))
+                                        .foregroundColor(game.accent.opacity(0.9))
+                                }
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 60)
+                            .background(
+                                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                    .fill(
+                                        unlocked
+                                            ? game.accent.opacity(0.14)
+                                            : (affordable ? Theme.holdAmber.opacity(0.12) : Color.white.opacity(0.05))
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                            .stroke(
+                                                unlocked
+                                                    ? game.accent.opacity(0.35)
+                                                    : (affordable ? Theme.holdAmber.opacity(0.75) : Color.white.opacity(0.08)),
+                                                lineWidth: affordable ? 1.5 : 0.8
+                                            )
+                                    )
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .tactileTilt(maxAngle: 6, sheenOpacity: 0.16)
+                        .help(unlocked ? game.pitch : "Unlock \(game.title) for $\(game.unlockCost)")
+                    }
+                }
+                .padding(.vertical, 2)
+            }
         }
-        .frame(height: 23)
     }
 
     // MARK: - Active Game Switcher
@@ -268,32 +342,19 @@ struct NotchRootView: View {
     @ViewBuilder
     private var activeGameView: some View {
         switch store.activeGame {
-        case .holdem:
-            PokerView(engine: controller.poker)
-        case .slots:
-            SlotsGameView(store: store)
-        case .blackjack:
-            BlackjackGameView(store: store)
-        case .dice:
-            DiceGameView(store: store)
-        case .mines:
-            MinesGameView(store: store)
-        case .hilo:
-            HiLoGameView(store: store)
-        case .crash:
-            CrashGameView(store: store)
-        case .limbo:
-            LimboGameView(store: store)
-        case .roulette:
-            RouletteGameView(store: store)
-        case .keno:
-            KenoGameView(store: store)
-        case .plinko:
-            PlinkoGameView(store: store)
-        case .towers:
-            TowersGameView(store: store)
-        case .pump:
-            PumpGameView(store: store)
+        case .holdem: PokerView(engine: controller.poker)
+        case .slots: SlotsGameView(store: store)
+        case .blackjack: BlackjackGameView(store: store)
+        case .dice: DiceGameView(store: store)
+        case .mines: MinesGameView(store: store)
+        case .hilo: HiLoGameView(store: store)
+        case .crash: CrashGameView(store: store)
+        case .limbo: LimboGameView(store: store)
+        case .roulette: RouletteGameView(store: store)
+        case .keno: KenoGameView(store: store)
+        case .plinko: PlinkoGameView(store: store)
+        case .towers: TowersGameView(store: store)
+        case .pump: PumpGameView(store: store)
         }
     }
 
@@ -342,7 +403,6 @@ struct NotchRootView: View {
                 ))
                 .disabled(!canBuy)
             }
-            .padding(.top, 2)
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

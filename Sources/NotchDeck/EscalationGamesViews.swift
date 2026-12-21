@@ -395,7 +395,7 @@ struct PumpGameView: View {
         popped = false
         // Geometric survival roll matching juicy risk/reward
         var limit = 1
-        while limit < mults.count - 1 && Double.random(in: 0...1) < 0.72 {
+        while limit < mults.count - 1 && Double.random(in: 0...1) < 0.64 { // Tighter pop odds!
             limit += 1
         }
         popLimit = limit
