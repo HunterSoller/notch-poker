@@ -85,11 +85,11 @@ final class NotchController: ObservableObject {
 
     let poker = HoldemEngine()
 
-    // Compact Apple Dynamic Island size tailored for 1v1 Texas Hold'em
-    let hostWidth: CGFloat = 476
-    let hostHeight: CGFloat = 300
-    let expandedWidth: CGFloat = 436
-    let expandedHeight: CGFloat = 268
+    // Compact Apple Dynamic Island size tailored for competitive 1v1 Texas Hold'em
+    let hostWidth: CGFloat = 500
+    let hostHeight: CGFloat = 318
+    let expandedWidth: CGFloat = 462
+    let expandedHeight: CGFloat = 286
 
     var window: NotchWindow?
     private var trackingTimer: Timer?

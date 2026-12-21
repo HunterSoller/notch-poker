@@ -45,27 +45,10 @@ struct PlayingCard: Identifiable, Equatable {
     }
 }
 
-/// Comparable 5-card Texas Hold'em hand rank with full kicker tie-breaking.
 struct HandScore: Comparable, Equatable {
     let category: Int // 0=High Card ... 9=Royal Flush
     let kickers: [Int]
     let cardsUsed: Set<UUID>
-
-    var label: String {
-        switch category {
-        case 0: return "High Card"
-        case 1: return "Pair"
-        case 2: return "Two Pair"
-        case 3: return "Three of a Kind"
-        case 4: return "Straight"
-        case 5: return "Flush"
-        case 6: return "Full House"
-        case 7: return "Four of a Kind"
-        case 8: return "Straight Flush"
-        case 9: return "Royal Flush"
-        default: return "High Card"
-        }
-    }
 
     var shortLabel: String {
         switch category {
@@ -85,7 +68,7 @@ struct HandScore: Comparable, Equatable {
 
     var badgeColor: Color {
         switch category {
-        case 0: return Color.white.opacity(0.45)
+        case 0: return Color.white.opacity(0.40)
         case 1, 2: return Theme.chipsBlue
         case 3, 4: return Theme.drawMint
         case 5, 6: return Theme.charmViolet
@@ -126,77 +109,117 @@ enum Street: Int, Equatable {
     case turn = 2
     case river = 3
     case showdown = 4
+
+    var label: String {
+        switch self {
+        case .preflop: return "PREFLOP"
+        case .flop: return "FLOP"
+        case .turn: return "TURN"
+        case .river: return "RIVER"
+        case .showdown: return "SHOWDOWN"
+        }
+    }
 }
 
 enum TurnOwner: Equatable {
     case player
-    case bot
+    case rival
     case none
 }
 
 enum MatchOutcome: Equatable {
     case ongoing
-    case playerWonMatch
-    case botWonMatch
+    case rivalBusted       // You took all of this rival's chips — advance to next!
+    case champion          // You busted the final rival (Vex)!
+    case playerBusted      // You ran out of chips!
 }
 
-/// Snappy 1v1 Heads-Up Texas Hold'em Poker Engine.
+/// Competitive 1v1 Heads-Up Texas Hold'em Engine with a 4-Rival Knockout Ladder,
+/// escalating blinds, dynamic pot-sized betting, draw-aware AI, and crisp feedback.
 @MainActor
 final class HoldemEngine: ObservableObject {
-    // Stacks & blinds
-    let startingStack = 500
-    let smallBlind = 10
-    let bigBlind = 20
-
-    @Published var playerChips: Int = 500
-    @Published var botChips: Int = 500
+    @Published var rivalIndex: Int = 0
+    @Published var handNumber: Int = 0
+    @Published var playerChips: Int = 450
+    @Published var rivalChips: Int = 450
     @Published var pot: Int = 0
     @Published var playerBet: Int = 0
-    @Published var botBet: Int = 0
+    @Published var rivalBet: Int = 0
     @Published var playerIsButton: Bool = true
 
     // Cards
     @Published var playerHand: [PlayingCard] = []
-    @Published var botHand: [PlayingCard] = []
+    @Published var rivalHand: [PlayingCard] = []
     @Published var community: [PlayingCard] = []
 
     // Round state
     @Published var street: Street = .preflop
     @Published var turn: TurnOwner = .none
-    @Published var botCardsRevealed: Bool = false
+    @Published var rivalCardsRevealed: Bool = false
     @Published var winningCardIDs: Set<UUID> = []
     @Published var statusText: String = ""
-    @Published var botActionBubble: String? = nil
-    @Published var playerActionBubble: String? = nil
+    @Published var rivalActionBubble: String? = nil
+    @Published var rivalHandLabel: String? = nil
+    @Published var resultDelta: String? = nil
+    @Published var resultDeltaPositive: Bool = true
     @Published var handEnded: Bool = false
     @Published var outcome: MatchOutcome = .ongoing
-    @Published var matchesWon: Int = PokerStats.matchesWon
+    @Published var knockouts: Int = PokerStats.knockouts
     @Published var shakeTrigger: CGFloat = 0
 
     // Internal betting state
     private var deck: [PlayingCard] = []
     private var actionsThisStreet: Int = 0
-    private var botTask: Task<Void, Never>?
+    private var raisesThisStreet: Int = 0
+    private var rivalTask: Task<Void, Never>?
 
     init() {
-        startNewMatch(playSound: false)
+        startMatch(rivalIdx: 0, playSound: false)
     }
 
-    var currentStreetHighBet: Int { max(playerBet, botBet) }
-    var playerToCall: Int { max(0, botBet - playerBet) }
-    var botToCall: Int { max(0, playerBet - botBet) }
+    var rival: RivalProfile {
+        RivalProfile.ladder[min(max(0, rivalIndex), RivalProfile.ladder.count - 1)]
+    }
 
-    var playerRaiseAmount: Int {
-        // Clean, snappy default raise increment based on street
-        let base = (street == .preflop || street == .flop) ? 40 : 60
+    var totalTableChips: Int {
+        rival.startingChips * 2
+    }
+
+    /// Blinds escalate every 4 hands to create real heads-up tournament pressure!
+    var blindLevel: Int {
+        max(0, (handNumber - 1) / 4)
+    }
+
+    var smallBlind: Int {
+        let levels = [10, 15, 25, 40, 60, 100]
+        return levels[min(blindLevel, levels.count - 1)]
+    }
+
+    var bigBlind: Int {
+        smallBlind * 2
+    }
+
+    var playerToCall: Int { max(0, rivalBet - playerBet) }
+    var rivalToCall: Int { max(0, playerBet - rivalBet) }
+
+    /// Dynamic pot-relative raise sizing so raises always feel meaningful & competitive.
+    var playerRaiseToTotal: Int {
         let maxTotal = playerBet + playerChips
-        let minTotal = botBet + min(bigBlind, max(0, maxTotal - botBet))
-        return max(0, min(maxTotal, max(minTotal, botBet + base)) - playerBet)
+        let minRaiseStep = max(bigBlind, playerToCall)
+        let potRaise = Int((Double(pot + playerToCall) * 0.72).rounded(.toNearestOrAwayFromZero))
+        let roundedPot = max(minRaiseStep, ((potRaise + 5) / 10) * 10)
+        let desiredTotal = rivalBet + roundedPot
+        return min(maxTotal, max(rivalBet + minRaiseStep, desiredTotal))
     }
 
     var canPlayerRaise: Bool {
         guard turn == .player, !handEnded, outcome == .ongoing else { return false }
-        return playerChips > playerToCall && botChips > 0
+        return playerChips > playerToCall && rivalChips > 0
+    }
+
+    var canPlayerAllIn: Bool {
+        guard turn == .player, !handEnded, outcome == .ongoing else { return false }
+        return playerChips > 0 && playerChips > playerToCall && rivalChips > 0
     }
 
     var playerBestHand: HandScore? {
@@ -204,76 +227,91 @@ final class HoldemEngine: ObservableObject {
         return Self.evaluateBest(hole: playerHand, board: community)
     }
 
-    var botBestHand: HandScore? {
-        guard botHand.count == 2 else { return nil }
-        return Self.evaluateBest(hole: botHand, board: community)
-    }
-
     // MARK: - Match & Hand Lifecycle
 
-    func startNewMatch(playSound: Bool = true) {
-        botTask?.cancel()
-        playerChips = startingStack
-        botChips = startingStack
+    func startMatch(rivalIdx: Int = 0, playSound: Bool = true) {
+        rivalTask?.cancel()
+        rivalIndex = min(max(0, rivalIdx), RivalProfile.ladder.count - 1)
+        let stack = rival.startingChips
+        playerChips = stack
+        rivalChips = stack
+        handNumber = 0
         outcome = .ongoing
         playerIsButton = true
         dealNextHand(playSound: playSound)
     }
 
+    func nextRival() {
+        let next = rivalIndex + 1
+        if next < RivalProfile.ladder.count {
+            startMatch(rivalIdx: next, playSound: true)
+        } else {
+            startMatch(rivalIdx: 0, playSound: true)
+        }
+    }
+
+    func rematchSameRival() {
+        startMatch(rivalIdx: rivalIndex, playSound: true)
+    }
+
     func dealNextHand(playSound: Bool = true) {
         guard outcome == .ongoing else {
-            startNewMatch(playSound: playSound)
+            if outcome == .rivalBusted {
+                nextRival()
+            } else if outcome == .champion {
+                startMatch(rivalIdx: 0, playSound: playSound)
+            } else {
+                rematchSameRival()
+            }
             return
         }
-        botTask?.cancel()
+        rivalTask?.cancel()
 
-        // Alternate dealer button each hand
-        if pot > 0 || !playerHand.isEmpty {
+        if handNumber > 0 {
             playerIsButton.toggle()
         }
+        handNumber += 1
 
         deck = PlayingCard.fullDeck()
         community = []
         playerHand = [drawCard(), drawCard()]
-        botHand = [drawCard(), drawCard()]
-        botCardsRevealed = false
+        rivalHand = [drawCard(), drawCard()]
+        rivalCardsRevealed = false
+        rivalHandLabel = nil
         winningCardIDs = []
-        botActionBubble = nil
-        playerActionBubble = nil
+        rivalActionBubble = nil
+        resultDelta = nil
         pot = 0
         playerBet = 0
-        botBet = 0
+        rivalBet = 0
         street = .preflop
         handEnded = false
         actionsThisStreet = 0
+        raisesThisStreet = 0
 
-        // Heads-up rule: Button posts Small Blind and acts FIRST preflop
         if playerIsButton {
             postBlind(isPlayer: true, amount: smallBlind)
             postBlind(isPlayer: false, amount: bigBlind)
-            statusText = "Your turn"
+            statusText = "Your turn · Call $\(min(playerToCall, playerChips)) or raise"
             turn = .player
         } else {
             postBlind(isPlayer: false, amount: smallBlind)
             postBlind(isPlayer: true, amount: bigBlind)
-            statusText = "Bot thinking…"
-            turn = .bot
+            statusText = "\(rival.name) to act…"
+            turn = .rival
         }
 
         if playSound {
             SoundEngine.shared.playCardDeal(count: 4)
         }
 
-        // If either player is already all-in from blinds, auto-run board
-        if playerChips == 0 || botChips == 0 {
-            if playerBet == botBet {
-                runOutBoardToShowdown()
-                return
-            }
+        if (playerChips == 0 || rivalChips == 0) && playerBet == rivalBet {
+            runOutBoardToShowdown()
+            return
         }
 
-        if turn == .bot {
-            scheduleBotMove()
+        if turn == .rival {
+            scheduleRivalMove()
         }
     }
 
@@ -289,9 +327,9 @@ final class HoldemEngine: ObservableObject {
             playerBet += posted
             pot += posted
         } else {
-            let posted = min(botChips, amount)
-            botChips -= posted
-            botBet += posted
+            let posted = min(rivalChips, amount)
+            rivalChips -= posted
+            rivalBet += posted
             pot += posted
         }
     }
@@ -300,9 +338,11 @@ final class HoldemEngine: ObservableObject {
 
     func playerFold() {
         guard turn == .player, !handEnded else { return }
+        let lost = playerBet
         SoundEngine.shared.playBust()
-        playerActionBubble = "FOLD"
-        finishHand(winner: .bot, reason: "You folded")
+        resultDelta = lost > 0 ? "-$\(lost)" : nil
+        resultDeltaPositive = false
+        finishHand(winnerIsPlayer: false, reason: "You folded · \(rival.name) takes $\(pot)")
     }
 
     func playerCheckOrCall() {
@@ -310,14 +350,12 @@ final class HoldemEngine: ObservableObject {
         let toCall = playerToCall
         if toCall == 0 {
             SoundEngine.shared.playCardHold(held: false)
-            playerActionBubble = "CHECK"
         } else {
             let paid = min(playerChips, toCall)
             playerChips -= paid
             playerBet += paid
             pot += paid
             SoundEngine.shared.playChipTick(step: 3)
-            playerActionBubble = playerChips == 0 ? "ALL-IN" : "CALL $\(paid)"
         }
         actionsThisStreet += 1
         afterAction(actorIsPlayer: true)
@@ -325,41 +363,53 @@ final class HoldemEngine: ObservableObject {
 
     func playerRaise() {
         guard canPlayerRaise else { return }
-        let putIn = playerRaiseAmount
-        let actual = min(playerChips, putIn)
-        guard actual > playerToCall else {
+        let targetTotal = playerRaiseToTotal
+        let putIn = min(playerChips, targetTotal - playerBet)
+        guard putIn > playerToCall else {
             playerCheckOrCall()
             return
         }
-        playerChips -= actual
-        playerBet += actual
-        pot += actual
+        playerChips -= putIn
+        playerBet += putIn
+        pot += putIn
+        raisesThisStreet += 1
         SoundEngine.shared.playMultPop(step: 2)
-        playerActionBubble = playerChips == 0 ? "ALL-IN!" : "RAISE $\(playerBet)"
-        actionsThisStreet = 1 // Opponent must respond!
+        actionsThisStreet = 1
         afterAction(actorIsPlayer: true)
     }
 
-    // MARK: - Street Progression
+    func playerAllIn() {
+        guard canPlayerAllIn else { return }
+        let putIn = playerChips
+        playerChips = 0
+        playerBet += putIn
+        pot += putIn
+        raisesThisStreet += 1
+        SoundEngine.shared.playMultPop(step: 5)
+        shakeTrigger += 0.8
+        actionsThisStreet = 1
+        afterAction(actorIsPlayer: true)
+    }
+
+    // MARK: - Street Flow
 
     private func afterAction(actorIsPlayer: Bool) {
-        let betsEven = (playerBet == botBet)
-        let someoneAllIn = (playerChips == 0 || botChips == 0)
+        let betsEven = (playerBet == rivalBet)
+        let someoneAllIn = (playerChips == 0 || rivalChips == 0)
 
-        // Short-stack all-in call: if the acting player went all-in for LESS than the opponent's bet,
-        // refund the uncalled excess so total chips remain conserved, then run out to showdown.
+        // Short-stack all-in call: refund uncalled excess so table chips stay conserved
         if someoneAllIn && !betsEven {
-            if actorIsPlayer && playerChips == 0 && playerBet < botBet {
-                let refund = botBet - playerBet
-                botBet -= refund
-                botChips += refund
+            if actorIsPlayer && playerChips == 0 && playerBet < rivalBet {
+                let refund = rivalBet - playerBet
+                rivalBet -= refund
+                rivalChips += refund
                 pot -= refund
                 turn = .none
                 runOutBoardToShowdown()
                 return
             }
-            if !actorIsPlayer && botChips == 0 && botBet < playerBet {
-                let refund = playerBet - botBet
+            if !actorIsPlayer && rivalChips == 0 && rivalBet < playerBet {
+                let refund = playerBet - rivalBet
                 playerBet -= refund
                 playerChips += refund
                 pot -= refund
@@ -380,23 +430,26 @@ final class HoldemEngine: ObservableObject {
             return
         }
 
-        // Pass turn to opponent
         if actorIsPlayer {
-            turn = .bot
-            statusText = "Bot thinking…"
-            scheduleBotMove()
+            turn = .rival
+            statusText = "\(rival.name) thinking…"
+            scheduleRivalMove()
         } else {
             turn = .player
-            statusText = playerToCall > 0 ? "Call $\(min(playerToCall, playerChips))?" : "Your turn"
+            if playerToCall > 0 {
+                statusText = "\(rival.name) bet $\(playerToCall) to call"
+            } else {
+                statusText = "Your turn · Check or Raise"
+            }
         }
     }
 
     private func advanceStreet() {
         playerBet = 0
-        botBet = 0
+        rivalBet = 0
         actionsThisStreet = 0
-        playerActionBubble = nil
-        botActionBubble = nil
+        raisesThisStreet = 0
+        rivalActionBubble = nil
 
         switch street {
         case .preflop:
@@ -418,22 +471,21 @@ final class HoldemEngine: ObservableObject {
             return
         }
 
-        // Postflop heads-up rule: Big Blind (non-button) acts FIRST
         if playerIsButton {
-            turn = .bot
-            statusText = "Bot thinking…"
-            scheduleBotMove()
+            turn = .rival
+            statusText = "\(rival.name) to act…"
+            scheduleRivalMove()
         } else {
             turn = .player
-            statusText = "Your turn"
+            statusText = "Your turn · Check or Raise"
         }
     }
 
     private func runOutBoardToShowdown() {
-        botCardsRevealed = true
-        statusText = "All-in!"
-        botTask?.cancel()
-        botTask = Task { @MainActor in
+        rivalCardsRevealed = true
+        statusText = "ALL-IN SHOWDOWN!"
+        rivalTask?.cancel()
+        rivalTask = Task { @MainActor in
             while self.community.count < 5 {
                 try? await Task.sleep(nanoseconds: 520_000_000)
                 guard !Task.isCancelled else { return }
@@ -459,186 +511,308 @@ final class HoldemEngine: ObservableObject {
 
     private func resolveShowdown() {
         street = .showdown
-        botCardsRevealed = true
+        rivalCardsRevealed = true
         turn = .none
 
         let pScore = Self.evaluateBest(hole: playerHand, board: community)
-        let bScore = Self.evaluateBest(hole: botHand, board: community)
+        let rScore = Self.evaluateBest(hole: rivalHand, board: community)
+        rivalHandLabel = rScore.shortLabel
 
-        if pScore > bScore {
+        if pScore > rScore {
             winningCardIDs = pScore.cardsUsed
-            finishHand(winner: .player, reason: "You win! \(pScore.shortLabel)")
-        } else if bScore > pScore {
-            winningCardIDs = bScore.cardsUsed
-            finishHand(winner: .bot, reason: "Bot wins · \(bScore.shortLabel)")
+            resultDelta = "+$\(pot)"
+            resultDeltaPositive = true
+            finishHand(winnerIsPlayer: true, reason: "You win $\(pot)! \(pScore.shortLabel) beats \(rScore.shortLabel)")
+        } else if rScore > pScore {
+            winningCardIDs = rScore.cardsUsed
+            resultDelta = "-$\(pot)"
+            resultDeltaPositive = false
+            finishHand(winnerIsPlayer: false, reason: "\(rival.name) wins! \(rScore.shortLabel) beats \(pScore.shortLabel)")
         } else {
-            // Split pot evenly
             let half = pot / 2
             playerChips += half
-            botChips += (pot - half)
-            winningCardIDs = pScore.cardsUsed.union(bScore.cardsUsed)
+            rivalChips += (pot - half)
+            winningCardIDs = pScore.cardsUsed.union(rScore.cardsUsed)
+            resultDelta = "SPLIT"
+            resultDeltaPositive = true
             handEnded = true
-            statusText = "Split pot! \(pScore.shortLabel)"
+            statusText = "Split pot! Both \(pScore.shortLabel)"
             SoundEngine.shared.playChipTick(step: 5)
             checkMatchEnd()
         }
     }
 
-    private enum Winner { case player, bot }
-
-    private func finishHand(winner: Winner, reason: String) {
+    private func finishHand(winnerIsPlayer: Bool, reason: String) {
         handEnded = true
         turn = .none
         statusText = reason
 
-        if winner == .player {
+        if winnerIsPlayer {
+            if resultDelta == nil {
+                resultDelta = "+$\(pot)"
+                resultDeltaPositive = true
+            }
             playerChips += pot
-            PokerStats.recordHandWin()
             SoundEngine.shared.playCashOut()
         } else {
-            botChips += pot
-            shakeTrigger += 1.2
+            rivalChips += pot
+            shakeTrigger += 1.4
             SoundEngine.shared.playBust()
         }
         checkMatchEnd()
     }
 
     private func checkMatchEnd() {
-        if botChips <= 0 {
-            outcome = .playerWonMatch
-            matchesWon += 1
-            PokerStats.recordMatchWin()
-            statusText = "You busted the Bot!"
+        if rivalChips <= 0 {
+            knockouts += 1
+            PokerStats.recordKnockout(rivalIndex: rivalIndex)
+            if rivalIndex + 1 >= RivalProfile.ladder.count {
+                outcome = .champion
+                statusText = "CHAMPION! You busted \(rival.name)!"
+            } else {
+                outcome = .rivalBusted
+                let nextName = RivalProfile.ladder[rivalIndex + 1].name
+                statusText = "\(rival.name) is broke! Next: \(nextName)"
+            }
             SoundEngine.shared.playStageClear()
         } else if playerChips <= 0 {
-            outcome = .botWonMatch
-            statusText = "Bot took your stack"
+            outcome = .playerBusted
+            statusText = "You went broke to \(rival.name)!"
+            SoundEngine.shared.playBust()
         }
     }
 
-    // MARK: - Playful, Smart Bot AI
+    // MARK: - Competitive Draw-Aware Rival AI
 
-    private func scheduleBotMove() {
-        botTask?.cancel()
-        botTask = Task { @MainActor in
-            let delay = UInt64(Double.random(in: 0.42...0.72) * 1_000_000_000)
+    private func scheduleRivalMove() {
+        rivalTask?.cancel()
+        rivalTask = Task { @MainActor in
+            let delay = UInt64(Double.random(in: 0.44...0.78) * 1_000_000_000)
             try? await Task.sleep(nanoseconds: delay)
-            guard !Task.isCancelled, self.turn == .bot, !self.handEnded else { return }
-            self.executeBotDecision()
+            guard !Task.isCancelled, self.turn == .rival, !self.handEnded else { return }
+            self.executeRivalDecision()
         }
     }
 
-    private func executeBotDecision() {
-        let toCall = botToCall
-        let strength = botHandStrength() // 0.0 ... 1.0
-        let bluffRoll = Double.random(in: 0...1)
+    private func executeRivalDecision() {
+        let toCall = rivalToCall
+        let strength = evaluateRivalStrength() // 0.0 ... 1.0 (draw-aware!)
+        let hasDraw = rivalHasStrongDraw()
+        let roll = Double.random(in: 0...1)
+        let agg = rival.aggression
+        let bluff = rival.bluffRate
+        let disc = rival.discipline
 
-        // Decision when facing a bet
+        // Facing a bet or raise
         if toCall > 0 {
             let potOdds = Double(toCall) / Double(max(1, pot + toCall))
-            if botChips <= toCall {
-                // Calling all-in
-                if strength >= 0.42 || bluffRoll < 0.14 {
-                    botCall(toCall)
+            let pressure = Double(toCall) / Double(max(1, rivalChips + rivalBet))
+            let isFacingBigJam = pressure >= 0.45
+
+            // All-in call decision
+            if rivalChips <= toCall {
+                let threshold = 0.56 + (disc - 0.6) * 0.14
+                if strength >= threshold || (hasDraw && street != .river && potOdds <= 0.34) {
+                    rivalCall(toCall)
                 } else {
-                    botFold()
+                    rivalFold()
                 }
                 return
             }
 
-            if strength > 0.72 {
-                if bluffRoll < 0.58 {
-                    botRaise()
+            // Very strong hand: 3-bet / raise aggressively or sneaky trap (especially Rook!)
+            if strength >= 0.80 {
+                if raisesThisStreet < 2 && roll < agg * 0.78 {
+                    rivalRaise(multiplier: strength >= 0.90 ? 1.05 : 0.82)
                 } else {
-                    botCall(toCall)
+                    rivalCall(toCall)
                 }
-            } else if strength >= potOdds + 0.10 || bluffRoll < 0.22 {
-                botCall(toCall)
+                return
+            }
+
+            // Good made hand (strong top pair / overpair / two pair)
+            if strength >= 0.62 {
+                if raisesThisStreet < 2 && !isFacingBigJam && roll < agg * 0.44 {
+                    rivalRaise(multiplier: 0.72)
+                } else {
+                    rivalCall(toCall)
+                }
+                return
+            }
+
+            // Solid draw on Flop/Turn — call odds or semi-bluff raise!
+            if hasDraw && street != .river {
+                if potOdds <= 0.36 || roll < bluff * 0.7 {
+                    if raisesThisStreet == 0 && roll < bluff * 0.45 {
+                        rivalRaise(multiplier: 0.75)
+                    } else {
+                        rivalCall(toCall)
+                    }
+                    return
+                }
+            }
+
+            // Marginal hand: tightly respects pot odds & discipline so rival doesn't donate chips!
+            let callFloor = max(0.38, potOdds + 0.16 * disc)
+            if strength >= callFloor && (!isFacingBigJam || strength >= 0.56) {
+                rivalCall(toCall)
+            } else if !isFacingBigJam && raisesThisStreet == 0 && roll < bluff * 0.35 && strength >= 0.30 {
+                // Occasional sharp float / bluff-raise
+                rivalRaise(multiplier: 0.80)
             } else {
-                botFold()
+                rivalFold()
             }
             return
         }
 
-        // Decision when checked to / first to act
-        if strength > 0.68 && bluffRoll < 0.68 {
-            botRaise()
-        } else if strength > 0.45 && bluffRoll < 0.30 {
-            botRaise()
-        } else if bluffRoll < 0.16 && botChips >= bigBlind * 2 {
-            botRaise() // cheeky bluff!
+        // First to act / checked to
+        if strength >= 0.78 {
+            // Mix slow-play trap (Rook loves traps) vs strong value bet
+            let trapChance = max(0.08, 0.30 - (agg - 0.55) * 0.45)
+            if roll < trapChance {
+                rivalCheck()
+            } else {
+                rivalRaise(multiplier: strength >= 0.88 ? 0.95 : 0.72)
+            }
+        } else if strength >= 0.55 && roll < agg * 0.78 {
+            rivalRaise(multiplier: 0.65)
+        } else if (hasDraw && street != .river && roll < agg * 0.52) {
+            // Aggressive semi-bluff!
+            rivalRaise(multiplier: 0.68)
+        } else if roll < bluff * 0.72 && rivalChips >= bigBlind * 2 {
+            // Classic heads-up continuation / steal bluff
+            rivalRaise(multiplier: 0.62)
         } else {
-            SoundEngine.shared.playCardHold(held: false)
-            botActionBubble = "CHECK"
-            actionsThisStreet += 1
-            afterAction(actorIsPlayer: false)
+            rivalCheck()
         }
     }
 
-    private func botFold() {
-        SoundEngine.shared.playCashOut()
-        botActionBubble = "FOLD"
-        finishHand(winner: .player, reason: "Bot folded!")
-    }
-
-    private func botCall(_ toCall: Int) {
-        let paid = min(botChips, toCall)
-        botChips -= paid
-        botBet += paid
-        pot += paid
-        SoundEngine.shared.playChipTick(step: 2)
-        botActionBubble = botChips == 0 ? "ALL-IN" : "CALL $\(paid)"
+    private func rivalCheck() {
+        SoundEngine.shared.playCardHold(held: false)
+        rivalActionBubble = "CHECK"
         actionsThisStreet += 1
         afterAction(actorIsPlayer: false)
     }
 
-    private func botRaise() {
-        let step = (street == .preflop || street == .flop) ? 40 : 60
-        let targetTotal = min(botBet + botChips, max(playerBet + bigBlind, playerBet + step))
-        let putIn = targetTotal - botBet
-        guard putIn > botToCall else {
-            botCall(botToCall)
+    private func rivalFold() {
+        SoundEngine.shared.playCashOut()
+        rivalActionBubble = "FOLD"
+        finishHand(winnerIsPlayer: true, reason: "\(rival.name) folded! +$\(pot)")
+    }
+
+    private func rivalCall(_ toCall: Int) {
+        let paid = min(rivalChips, toCall)
+        rivalChips -= paid
+        rivalBet += paid
+        pot += paid
+        SoundEngine.shared.playChipTick(step: 2)
+        rivalActionBubble = rivalChips == 0 ? "ALL-IN" : "CALL $\(paid)"
+        actionsThisStreet += 1
+        afterAction(actorIsPlayer: false)
+    }
+
+    private func rivalRaise(multiplier: Double) {
+        let basePot = max(bigBlind * 2, pot + rivalToCall)
+        let rawStep = Int((Double(basePot) * multiplier).rounded())
+        let step = max(bigBlind, ((rawStep + 5) / 10) * 10)
+        let targetTotal = min(rivalBet + rivalChips, playerBet + step)
+        let putIn = targetTotal - rivalBet
+        guard putIn > rivalToCall else {
+            rivalCall(rivalToCall)
             return
         }
-        botChips -= putIn
-        botBet += putIn
+        rivalChips -= putIn
+        rivalBet += putIn
         pot += putIn
+        raisesThisStreet += 1
         SoundEngine.shared.playMultPop(step: 1)
-        botActionBubble = botChips == 0 ? "ALL-IN!" : "RAISE $\(botBet)"
+        rivalActionBubble = rivalChips == 0 ? "ALL-IN!" : "RAISE $\(rivalBet)"
         actionsThisStreet = 1
         afterAction(actorIsPlayer: false)
     }
 
-    private func botHandStrength() -> Double {
+    private func evaluateRivalStrength() -> Double {
+        guard rivalHand.count == 2 else { return 0.2 }
+
         if community.isEmpty {
-            // Preflop 2-card heuristic
-            guard botHand.count == 2 else { return 0.3 }
-            let r1 = botHand[0].rank
-            let r2 = botHand[1].rank
+            let r1 = rivalHand[0].rank
+            let r2 = rivalHand[1].rank
             let high = Double(max(r1, r2))
             let low = Double(min(r1, r2))
-            let suited = botHand[0].suit == botHand[1].suit
-            let paired = r1 == r2
-            if paired { return min(1.0, 0.56 + high * 0.032) }
-            var s = (high + low * 0.6) / 24.0
-            if suited { s += 0.10 }
-            if abs(r1 - r2) <= 2 { s += 0.06 }
-            return min(0.95, s)
-        } else {
-            let best = Self.evaluateBest(hole: botHand, board: community)
-            let base: Double
-            switch best.category {
-            case 0: base = 0.24 + Double(best.kickers.first ?? 2) * 0.014
-            case 1: base = 0.50 + Double(best.kickers.first ?? 2) * 0.016
-            case 2: base = 0.72
-            case 3: base = 0.82
-            case 4: base = 0.88
-            case 5: base = 0.91
-            case 6: base = 0.95
-            default: base = 0.99
+            let suited = rivalHand[0].suit == rivalHand[1].suit
+            let gap = abs(r1 - r2)
+
+            if r1 == r2 {
+                // Pocket pairs: 22 (~0.62) up to AA (~0.98)
+                return min(0.99, 0.58 + high * 0.029)
             }
-            return min(1.0, base)
+            // High cards / broadways / suited connectors
+            var s = (high * 1.15 + low * 0.65) / 29.0
+            if suited { s += 0.11 }
+            if gap == 1 { s += 0.07 } else if gap == 2 { s += 0.03 }
+            if high == 14 && low >= 10 { s += 0.14 }
+            return min(0.92, s)
         }
+
+        let best = Self.evaluateBest(hole: rivalHand, board: community)
+        let boardMax = community.map(\.rank).max() ?? 10
+        let holeMax = rivalHand.map(\.rank).max() ?? 10
+        let holePair = rivalHand[0].rank == rivalHand[1].rank
+
+        switch best.category {
+        case 0:
+            // Unpaired air — value overcards slightly
+            var s = 0.18 + Double(best.kickers.first ?? 2) * 0.011
+            if holeMax > boardMax { s += 0.08 }
+            return min(0.42, s)
+        case 1:
+            let pairRank = best.kickers.first ?? 2
+            let kicker = best.kickers.dropFirst().first ?? 2
+            // Distinguish overpair / top pair / middle pair / board pair!
+            if holePair && pairRank > boardMax {
+                return min(0.84, 0.72 + Double(pairRank) * 0.008) // Overpair!
+            } else if pairRank == boardMax && (rivalHand[0].rank == pairRank || rivalHand[1].rank == pairRank) {
+                return min(0.76, 0.60 + Double(kicker) * 0.010) // Top pair!
+            } else if rivalHand[0].rank == pairRank || rivalHand[1].rank == pairRank {
+                return min(0.58, 0.44 + Double(pairRank) * 0.008) // Middle/bottom pair
+            } else {
+                return 0.30 + Double(holeMax) * 0.010 // Just playing the board pair
+            }
+        case 2:
+            return 0.80
+        case 3:
+            return 0.87
+        case 4:
+            return 0.91
+        case 5:
+            return 0.94
+        case 6:
+            return 0.97
+        default:
+            return 0.99
+        }
+    }
+
+    private func rivalHasStrongDraw() -> Bool {
+        let all = rivalHand + community
+        guard all.count >= 5 && all.count <= 6 else { return false }
+        // 4 to a flush
+        var suitCounts: [CardSuit: Int] = [:]
+        for c in all { suitCounts[c.suit, default: 0] += 1 }
+        if suitCounts.values.contains(where: { $0 == 4 }) { return true }
+
+        // Open-ended straight draw (4 consecutive unique ranks)
+        let ranks = Array(Set(all.map(\.rank))).sorted()
+        var run = 1
+        for i in 1..<ranks.count {
+            if ranks[i] == ranks[i - 1] + 1 {
+                run += 1
+                if run >= 4 { return true }
+            } else {
+                run = 1
+            }
+        }
+        return false
     }
 
     // MARK: - Exact Best-5-of-N Hold'em Evaluator
@@ -646,7 +820,6 @@ final class HoldemEngine: ObservableObject {
     static func evaluateBest(hole: [PlayingCard], board: [PlayingCard]) -> HandScore {
         let all = hole + board
         if all.count < 5 {
-            // Preflop convenience label (Pair or High Card)
             if hole.count == 2 && hole[0].rank == hole[1].rank {
                 return HandScore(category: 1, kickers: [hole[0].rank], cardsUsed: Set(hole.map(\.id)))
             }
@@ -661,8 +834,7 @@ final class HoldemEngine: ObservableObject {
                 for k in (j + 1)..<(n - 2) {
                     for l in (k + 1)..<(n - 1) {
                         for m in (l + 1)..<n {
-                            let five = [all[i], all[j], all[k], all[l], all[m]]
-                            let score = evaluateFive(five)
+                            let score = evaluateFive([all[i], all[j], all[k], all[l], all[m]])
                             if best == nil || score > best! {
                                 best = score
                             }
@@ -687,17 +859,13 @@ final class HoldemEngine: ObservableObject {
 
         var freq: [Int: Int] = [:]
         for r in sortedRanks { freq[r, default: 0] += 1 }
-        // Sort by frequency desc, then rank desc
         let groups = freq.sorted {
             if $0.value != $1.value { return $0.value > $1.value }
             return $0.key > $1.key
         }
 
         if isFlush && isStraight {
-            if straightHigh == 14 {
-                return HandScore(category: 9, kickers: [14], cardsUsed: ids)
-            }
-            return HandScore(category: 8, kickers: [straightHigh], cardsUsed: ids)
+            return HandScore(category: straightHigh == 14 ? 9 : 8, kickers: [straightHigh], cardsUsed: ids)
         }
         if groups[0].value == 4 {
             return HandScore(category: 7, kickers: [groups[0].key, groups[1].key], cardsUsed: ids)
@@ -712,17 +880,15 @@ final class HoldemEngine: ObservableObject {
             return HandScore(category: 4, kickers: [straightHigh], cardsUsed: ids)
         }
         if groups[0].value == 3 {
-            let kickers = [groups[0].key] + groups.dropFirst().map(\.key)
-            return HandScore(category: 3, kickers: kickers, cardsUsed: ids)
+            return HandScore(category: 3, kickers: [groups[0].key] + groups.dropFirst().map(\.key), cardsUsed: ids)
         }
         if groups[0].value == 2 && groups[1].value == 2 {
-            let highPair = max(groups[0].key, groups[1].key)
-            let lowPair = min(groups[0].key, groups[1].key)
-            return HandScore(category: 2, kickers: [highPair, lowPair, groups[2].key], cardsUsed: ids)
+            let hp = max(groups[0].key, groups[1].key)
+            let lp = min(groups[0].key, groups[1].key)
+            return HandScore(category: 2, kickers: [hp, lp, groups[2].key], cardsUsed: ids)
         }
         if groups[0].value == 2 {
-            let kickers = [groups[0].key] + groups.dropFirst().map(\.key)
-            return HandScore(category: 1, kickers: kickers, cardsUsed: ids)
+            return HandScore(category: 1, kickers: [groups[0].key] + groups.dropFirst().map(\.key), cardsUsed: ids)
         }
         return HandScore(category: 0, kickers: sortedRanks, cardsUsed: ids)
     }

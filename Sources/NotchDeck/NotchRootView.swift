@@ -108,10 +108,9 @@ struct NotchRootView: View {
                     .foregroundColor(.white.opacity(0.92))
             }
 
-            Text("· Wins \(controller.poker.matchesWon)")
+            Text("· \(controller.poker.rivalIndex + 1)/\(RivalProfile.ladder.count) \(controller.poker.rival.title)")
                 .font(.system(size: 9.5, weight: .semibold, design: .rounded))
-                .foregroundColor(.white.opacity(0.42))
-                .monospacedDigit()
+                .foregroundColor(controller.poker.rival.accent.opacity(0.9))
 
             Spacer()
 
@@ -134,8 +133,8 @@ struct NotchRootView: View {
                     symbol: "arrow.counterclockwise",
                     active: false,
                     tint: .white,
-                    help: "New match ($500 each)"
-                ) { controller.poker.startNewMatch() }
+                    help: "Restart ladder at Milo"
+                ) { controller.poker.startMatch(rivalIdx: 0) }
 
                 iconButton(
                     symbol: "chevron.up",
