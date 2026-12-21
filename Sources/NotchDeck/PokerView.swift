@@ -1,376 +1,349 @@
 import SwiftUI
 
+/// Crisp, instantly readable Apple-style cartoony 1v1 Texas Hold'em table.
 struct PokerView: View {
-    @ObservedObject var engine: PokerEngine
+    @ObservedObject var engine: HoldemEngine
 
     var body: some View {
-        ZStack {
-            VStack(spacing: 6) {
-                topStrip
+        VStack(spacing: 7) {
+            // Top Row: Bot stack + mini face-down/revealed hole cards + Center Pot
+            botRow
 
-                // 5 crisp cartoony playing cards
-                HStack(spacing: 7) {
-                    ForEach(Array(engine.hand.enumerated()), id: \.element.id) { idx, card in
-                        let pop = engine.pops.last(where: { $0.slotIndex == idx })
-                        ZStack(alignment: .top) {
-                            CartoonCardView(card: card)
-                                .onTapGesture {
-                                    engine.toggleHold(idx)
-                                }
-                                .tactileTilt(maxAngle: 9, sheenOpacity: 0.25)
-                                .offset(y: card.isHeld ? -6 : 0)
-                                .scaleEffect(card.isBouncing ? 1.12 : 1.0)
-                                .rotationEffect(.degrees(card.isHeld ? 0 : card.restingTilt))
-                                .animation(Theme.squish, value: card.isHeld)
-                                .animation(Theme.pop, value: card.isBouncing)
-
-                            if let pop {
-                                Text(pop.text)
-                                    .font(.system(size: 10.5, weight: .black, design: .rounded))
-                                    .foregroundColor(.white)
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1.5)
-                                    .background(Capsule().fill(pop.color))
-                                    .offset(y: -16)
-                                    .transition(.scale.combined(with: .opacity))
-                                    .allowsHitTesting(false)
-                            }
-                        }
-                    }
-                }
-                .padding(.top, 2)
+            // Middle Row: 5 Community Cards (Flop / Turn / River)
+            communityRow
                 .modifier(ShakeEffect(amount: 4, shakesPerUnit: 3, animatableData: engine.shakeTrigger))
                 .animation(.easeOut(duration: 0.22), value: engine.shakeTrigger)
 
-                bottomBar
-            }
-
-            // Center score pop sticker (+2M, ×2!, +144!)
-            if let centerPop = engine.pops.last(where: { $0.slotIndex == -1 }) {
-                Text(centerPop.text)
-                    .font(.system(size: 17, weight: .black, design: .rounded))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 4)
-                    .background(
-                        Capsule()
-                            .fill(centerPop.color)
-                            .overlay(Capsule().stroke(Color.white.opacity(0.4), lineWidth: 1.5))
-                            .shadow(color: .black.opacity(0.4), radius: 6, y: 3)
-                    )
-                    .offset(y: -2)
-                    .transition(.scale(scale: 0.5).combined(with: .opacity))
-                    .allowsHitTesting(false)
-            }
-
-            if engine.phase == .shop {
-                charmPickerOverlay
-                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
-            }
-
-            if engine.phase == .gameOver {
-                gameOverOverlay
-                    .transition(.opacity.combined(with: .scale(scale: 0.94)))
-            }
+            // Bottom Row: Your 2 cards + Live Hand Rank + Action Pills (Fold / Check-Call / Raise)
+            playerRow
         }
-        .animation(.spring(response: 0.2, dampingFraction: 0.72), value: engine.pops)
     }
 
-    private var topStrip: some View {
-        HStack(spacing: 6) {
-            // Compact stage progress bar
-            HStack(spacing: 5) {
-                Text("S\(engine.stage)")
-                    .font(.system(size: 9.5, weight: .black, design: .rounded))
-                    .foregroundColor(Theme.holdAmber)
+    // MARK: - Top Row: Bot + Pot
 
-                GeometryReader { geo in
-                    let pct = min(1.0, CGFloat(engine.stageScore) / CGFloat(max(1, engine.stageTarget)))
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.white.opacity(0.12))
-                        Capsule()
-                            .fill(
-                                LinearGradient(
-                                    colors: [Theme.chipsBlue, Theme.charmViolet],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
+    private var botRow: some View {
+        HStack(spacing: 8) {
+            // Bot avatar badge + stack
+            HStack(spacing: 5) {
+                ZStack {
+                    Circle()
+                        .fill(engine.turn == .bot ? Theme.charmViolet : Color.white.opacity(0.12))
+                        .frame(width: 24, height: 24)
+                    Text("🤖")
+                        .font(.system(size: 13))
+                }
+                .overlay(
+                    Circle()
+                        .stroke(engine.turn == .bot ? Theme.holdAmber : Color.clear, lineWidth: 1.5)
+                )
+
+                VStack(alignment: .leading, spacing: 0.5) {
+                    HStack(spacing: 3) {
+                        Text("Bot")
+                            .font(.system(size: 10, weight: .bold, design: .rounded))
+                            .foregroundColor(.white.opacity(0.92))
+                        if !engine.playerIsButton {
+                            dealerChip
+                        }
+                    }
+                    Text("$\(engine.botChips)")
+                        .font(.system(size: 10, weight: .black, design: .rounded))
+                        .foregroundColor(Theme.holdAmber)
+                        .monospacedDigit()
+                }
+            }
+
+            // Bot's 2 tiny hole cards (face down until showdown!)
+            HStack(spacing: 3.5) {
+                ForEach(engine.botHand) { card in
+                    MiniHoldemCard(
+                        card: card,
+                        faceUp: engine.botCardsRevealed,
+                        highlight: engine.botCardsRevealed && engine.winningCardIDs.contains(card.id),
+                        width: 25,
+                        height: 33
+                    )
+                }
+            }
+
+            if let bubble = engine.botActionBubble {
+                Text(bubble)
+                    .font(.system(size: 8, weight: .black, design: .rounded))
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Capsule().fill(Color.white.opacity(0.16)))
+                    .transition(.scale.combined(with: .opacity))
+            }
+
+            Spacer()
+
+            // Center-right Pot Pill
+            VStack(alignment: .trailing, spacing: 1) {
+                Text("POT")
+                    .font(.system(size: 7.5, weight: .black, design: .rounded))
+                    .foregroundColor(.white.opacity(0.45))
+                    .tracking(0.6)
+                Text("$\(engine.pot)")
+                    .font(.system(size: 13, weight: .black, design: .rounded))
+                    .foregroundColor(Theme.holdAmber)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 3.5)
+            .background(
+                Capsule()
+                    .fill(Color.black.opacity(0.32))
+                    .overlay(Capsule().stroke(Theme.holdAmber.opacity(0.35), lineWidth: 1))
+            )
+        }
+        .animation(.spring(response: 0.22, dampingFraction: 0.72), value: engine.botActionBubble)
+    }
+
+    // MARK: - Middle Row: 5 Community Cards
+
+    private var communityRow: some View {
+        VStack(spacing: 4) {
+            HStack(spacing: 6) {
+                ForEach(0..<5, id: \.self) { idx in
+                    if idx < engine.community.count {
+                        let card = engine.community[idx]
+                        MiniHoldemCard(
+                            card: card,
+                            faceUp: true,
+                            highlight: engine.winningCardIDs.contains(card.id),
+                            width: 45,
+                            height: 60
+                        )
+                        .tactileTilt(maxAngle: 7, sheenOpacity: 0.18)
+                        .transition(.scale(scale: 0.72).combined(with: .opacity))
+                    } else {
+                        // Subtle ghost slot showing upcoming Flop / Turn / River
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.11), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                            .frame(width: 45, height: 60)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(Color.white.opacity(0.025))
                             )
-                            .frame(width: max(pct > 0 ? 5 : 0, geo.size.width * pct))
-                            .animation(.spring(response: 0.30, dampingFraction: 0.78), value: pct)
                     }
                 }
-                .frame(width: 68, height: 5)
+            }
+            .animation(Theme.squish, value: engine.community.count)
 
-                Text("\(engine.stageScore)/\(engine.stageTarget)")
-                    .font(.system(size: 9, weight: .bold, design: .rounded))
-                    .foregroundColor(Theme.secondaryText)
-                    .monospacedDigit()
+            // Crisp single-line status readout (never confusing!)
+            Text(engine.statusText)
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .foregroundColor(engine.handEnded ? Theme.holdAmber : Color.white.opacity(0.75))
+                .lineLimit(1)
+                .frame(height: 13)
+        }
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.black.opacity(0.22))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(0.06), lineWidth: 0.8))
+        )
+    }
+
+    // MARK: - Bottom Row: Player Cards + Actions
+
+    private var playerRow: some View {
+        HStack(spacing: 8) {
+            // Player's 2 plump hole cards
+            HStack(spacing: 5) {
+                ForEach(engine.playerHand) { card in
+                    MiniHoldemCard(
+                        card: card,
+                        faceUp: true,
+                        highlight: engine.winningCardIDs.contains(card.id),
+                        width: 38,
+                        height: 50
+                    )
+                    .tactileTilt(maxAngle: 10, sheenOpacity: 0.24)
+                }
+            }
+
+            // Stack + Live hand name badge
+            VStack(alignment: .leading, spacing: 2.5) {
+                HStack(spacing: 3.5) {
+                    Text("You")
+                        .font(.system(size: 10, weight: .bold, design: .rounded))
+                        .foregroundColor(.white.opacity(0.85))
+                    if engine.playerIsButton {
+                        dealerChip
+                    }
+                    Text("$\(engine.playerChips)")
+                        .font(.system(size: 10.5, weight: .black, design: .rounded))
+                        .foregroundColor(Theme.drawMint)
+                        .monospacedDigit()
+                }
+
+                if let best = engine.playerBestHand {
+                    Text(best.shortLabel)
+                        .font(.system(size: 9, weight: .black, design: .rounded))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(best.badgeColor))
+                        .lineLimit(1)
+                }
             }
 
             Spacer(minLength: 4)
 
-            // Cute tiny Charm sticker pills
-            HStack(spacing: 3.5) {
-                ForEach(Array(engine.charms.enumerated()), id: \.element.id) { idx, charm in
-                    let firing = engine.activeCharmIndex == idx
-                    HStack(spacing: 2.5) {
-                        Image(systemName: charm.icon)
-                            .font(.system(size: 8, weight: .bold))
-                        Text(charm.label)
-                            .font(.system(size: 7.5, weight: .black, design: .rounded))
+            // Simple, unmistakable action buttons
+            if engine.handEnded {
+                Button {
+                    engine.dealNextHand()
+                } label: {
+                    Text(engine.outcome == .ongoing ? "Next Hand" : "New Match")
+                }
+                .buttonStyle(ToyButtonStyle(
+                    fill: Theme.holdAmber,
+                    lipColor: Theme.holdAmberLip,
+                    foreground: .black,
+                    horizontalPadding: 14,
+                    verticalPadding: 6.5
+                ))
+            } else {
+                let isMyTurn = (engine.turn == .player)
+                HStack(spacing: 5) {
+                    Button("Fold") {
+                        engine.playerFold()
                     }
-                    .foregroundColor(firing ? .black : charm.color)
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 2.5)
-                    .background(
-                        Capsule()
-                            .fill(firing ? charm.color : charm.color.opacity(0.18))
-                            .overlay(Capsule().stroke(charm.color.opacity(firing ? 1 : 0.45), lineWidth: 1))
-                    )
-                    .scaleEffect(firing ? 1.16 : 1.0)
-                    .animation(Theme.pop, value: firing)
-                    .help("\(charm.label): \(charm.effect)")
-                }
-            }
-        }
-    }
+                    .buttonStyle(ToyButtonStyle(
+                        fill: isMyTurn ? Theme.multCoral : Color.white.opacity(0.10),
+                        lipColor: isMyTurn ? Theme.multCoralLip : Color.black.opacity(0.2),
+                        foreground: isMyTurn ? .white : .white.opacity(0.35),
+                        horizontalPadding: 9,
+                        verticalPadding: 6
+                    ))
+                    .disabled(!isMyTurn)
 
-    private var bottomBar: some View {
-        HStack(spacing: 6) {
-            // Friendly rounded hand rank + Chips × Mult bubbles
-            HStack(spacing: 4) {
-                Text(engine.currentHandRank.rawValue)
-                    .font(.system(size: 9, weight: .black, design: .rounded))
-                    .foregroundColor(engine.currentHandRank.badgeColor)
-                    .frame(minWidth: 46, alignment: .leading)
-                    .lineLimit(1)
-
-                Text("\(engine.liveChips)")
-                    .font(.system(size: 10.5, weight: .black, design: .rounded))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Theme.chipsBlue))
-                    .contentTransition(.numericText())
-
-                Text("×")
-                    .font(.system(size: 10, weight: .black, design: .rounded))
-                    .foregroundColor(.white.opacity(0.6))
-
-                let multStr = engine.liveMult.truncatingRemainder(dividingBy: 1) == 0
-                    ? "\(Int(engine.liveMult))"
-                    : String(format: "%.1f", engine.liveMult)
-                Text(multStr)
-                    .font(.system(size: 10.5, weight: .black, design: .rounded))
-                    .foregroundColor(.white)
-                    .padding(.horizontal, 5.5)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Theme.multCoral))
-                    .contentTransition(.numericText())
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 3.5)
-            .background(
-                Capsule()
-                    .fill(Color.white.opacity(0.08))
-                    .overlay(Capsule().stroke(Color.white.opacity(0.08), lineWidth: 1))
-            )
-
-            Spacer(minLength: 2)
-
-            Button {
-                engine.drawReplacements()
-            } label: {
-                Text("Draw \(engine.drawsLeft)")
-            }
-            .buttonStyle(ToyButtonStyle(
-                fill: (engine.drawsLeft > 0 && engine.phase == .playing) ? Theme.drawMint : Color.white.opacity(0.14),
-                lipColor: (engine.drawsLeft > 0 && engine.phase == .playing) ? Theme.drawMintLip : Color.black.opacity(0.25),
-                foreground: (engine.drawsLeft > 0 && engine.phase == .playing) ? .white : .white.opacity(0.45),
-                horizontalPadding: 10,
-                verticalPadding: 4.5
-            ))
-            .disabled(engine.drawsLeft <= 0 || engine.phase != .playing)
-
-            Button {
-                engine.playHand()
-            } label: {
-                Text("Play \(engine.handsLeft)")
-            }
-            .buttonStyle(ToyButtonStyle(
-                fill: engine.phase == .playing ? Theme.multCoral : Color.white.opacity(0.14),
-                lipColor: engine.phase == .playing ? Theme.multCoralLip : Color.black.opacity(0.25),
-                foreground: engine.phase == .playing ? .white : .white.opacity(0.45),
-                horizontalPadding: 11,
-                verticalPadding: 4.5
-            ))
-            .disabled(engine.phase != .playing)
-        }
-    }
-
-    private var charmPickerOverlay: some View {
-        VStack(spacing: 7) {
-            HStack {
-                Text("Stage \(engine.stage) Clear! Pick a Sticker")
-                    .font(.system(size: 11, weight: .black, design: .rounded))
-                    .foregroundColor(Theme.holdAmber)
-                Spacer()
-                Button("Skip") {
-                    engine.skipShop()
-                }
-                .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                .foregroundColor(Theme.secondaryText)
-                .buttonStyle(.plain)
-            }
-
-            HStack(spacing: 7) {
-                ForEach(engine.shopOptions) { charm in
-                    Button {
-                        engine.pickCharm(charm)
-                    } label: {
-                        VStack(spacing: 3) {
-                            Image(systemName: charm.icon)
-                                .font(.system(size: 15, weight: .bold))
-                                .foregroundColor(charm.color)
-                            Text(charm.label)
-                                .font(.system(size: 9.5, weight: .black, design: .rounded))
-                                .foregroundColor(.white)
-                            Text(charm.effect)
-                                .font(.system(size: 8, weight: .semibold, design: .rounded))
-                                .foregroundColor(.white.opacity(0.72))
-                                .multilineTextAlignment(.center)
-                                .lineLimit(2)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(6)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(Color.white.opacity(0.08))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .stroke(charm.color.opacity(0.75), lineWidth: 1.5)
-                                )
-                        )
+                    Button(engine.playerToCall == 0 ? "Check" : "Call $\(min(engine.playerToCall, engine.playerChips))") {
+                        engine.playerCheckOrCall()
                     }
-                    .buttonStyle(.plain)
-                    .tactileTilt(maxAngle: 7, sheenOpacity: 0.22)
+                    .buttonStyle(ToyButtonStyle(
+                        fill: isMyTurn ? Theme.chipsBlue : Color.white.opacity(0.10),
+                        lipColor: isMyTurn ? Theme.chipsBlueLip : Color.black.opacity(0.2),
+                        foreground: isMyTurn ? .white : .white.opacity(0.35),
+                        horizontalPadding: 10,
+                        verticalPadding: 6
+                    ))
+                    .disabled(!isMyTurn)
+
+                    Button("Raise") {
+                        engine.playerRaise()
+                    }
+                    .buttonStyle(ToyButtonStyle(
+                        fill: engine.canPlayerRaise ? Theme.drawMint : Color.white.opacity(0.10),
+                        lipColor: engine.canPlayerRaise ? Theme.drawMintLip : Color.black.opacity(0.2),
+                        foreground: engine.canPlayerRaise ? .white : .white.opacity(0.35),
+                        horizontalPadding: 9.5,
+                        verticalPadding: 6
+                    ))
+                    .disabled(!engine.canPlayerRaise)
                 }
             }
-            .frame(height: 76)
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(Color(red: 0.11, green: 0.11, blue: 0.13).opacity(0.96))
-        )
     }
 
-    private var gameOverOverlay: some View {
-        VStack(spacing: 6) {
-            Text("Out of Hands!")
-                .font(.system(size: 13, weight: .black, design: .rounded))
-                .foregroundColor(Theme.multCoral)
-
-            HStack(spacing: 14) {
-                Text("Score \(engine.totalScore)")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundColor(.white)
-                Text("Best \(engine.bestScore)")
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .foregroundColor(Theme.holdAmber)
-            }
-
-            Button("Play Again") {
-                engine.startNewRun()
-            }
-            .buttonStyle(ToyButtonStyle(
-                fill: Theme.holdAmber,
-                lipColor: Theme.holdAmberLip,
-                foreground: .black,
-                horizontalPadding: 14,
-                verticalPadding: 5
-            ))
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(
-            RoundedRectangle(cornerRadius: 13, style: .continuous)
-                .fill(Color(red: 0.11, green: 0.11, blue: 0.13).opacity(0.95))
-        )
+    private var dealerChip: some View {
+        Text("D")
+            .font(.system(size: 6.5, weight: .black, design: .rounded))
+            .foregroundColor(.black)
+            .frame(width: 11, height: 11)
+            .background(Circle().fill(Theme.holdAmber))
     }
 }
 
-/// Plump, friendly Apple Arcade–style cartoony playing card.
-struct CartoonCardView: View {
+/// Cute plump cartoony playing card scaling cleanly for bot hole cards, player hole cards, and community board.
+struct MiniHoldemCard: View {
     let card: PlayingCard
+    var faceUp: Bool
+    var highlight: Bool = false
+    var width: CGFloat
+    var height: CGFloat
 
     var body: some View {
         ZStack {
-            // Soft toy-like 3D edge thickness lip
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(card.isHeld ? Theme.holdAmberLip : Theme.cardLip)
-                .offset(y: 3)
+            if faceUp {
+                // Soft toy lip
+                RoundedRectangle(cornerRadius: width * 0.2, style: .continuous)
+                    .fill(highlight ? Theme.holdAmberLip : Theme.cardLip)
+                    .offset(y: 2.5)
 
-            // Warm cream card face
-            RoundedRectangle(cornerRadius: 11, style: .continuous)
-                .fill(Theme.cardFace)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 11, style: .continuous)
-                        .stroke(
-                            card.isHeld ? Theme.holdAmber : Color.black.opacity(0.10),
-                            lineWidth: card.isHeld ? 2.5 : 1
+                // Cream face
+                RoundedRectangle(cornerRadius: width * 0.2, style: .continuous)
+                    .fill(Theme.cardFace)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: width * 0.2, style: .continuous)
+                            .stroke(
+                                highlight ? Theme.holdAmber : Color.black.opacity(0.10),
+                                lineWidth: highlight ? 2.2 : 0.8
+                            )
+                    )
+
+                if width <= 32 {
+                    // Ultra-clean compact face for tiny revealed Bot cards
+                    VStack(spacing: 0) {
+                        Text(card.rankLabel)
+                            .font(.system(size: 9.5, weight: .black, design: .rounded))
+                            .foregroundColor(card.suit.color)
+                        Image(systemName: card.suit.symbolName)
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundColor(card.suit.color)
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text(card.rankLabel)
+                                .font(.system(size: width * 0.24, weight: .black, design: .rounded))
+                                .foregroundColor(card.suit.color)
+                            Spacer()
+                        }
+                        .padding(.top, height * 0.06)
+                        .padding(.leading, width * 0.11)
+
+                        Spacer()
+
+                        Image(systemName: card.suit.symbolName)
+                            .font(.system(size: width * 0.37, weight: .bold))
+                            .foregroundColor(card.suit.color)
+                            .offset(y: -height * 0.06)
+
+                        Spacer()
+                    }
+                }
+            } else {
+                // Cute Apple-blue patterned card back for Bot's hidden cards
+                RoundedRectangle(cornerRadius: width * 0.2, style: .continuous)
+                    .fill(Theme.chipsBlueLip)
+                    .offset(y: 2)
+
+                RoundedRectangle(cornerRadius: width * 0.2, style: .continuous)
+                    .fill(
+                        LinearGradient(
+                            colors: [Theme.chipsBlue, Theme.charmViolet],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
                         )
-                )
-
-            // Crisp corner rank + playful center suit emblem
-            VStack(spacing: 0) {
-                HStack {
-                    Text(card.rankLabel)
-                        .font(.system(size: 11.5, weight: .black, design: .rounded))
-                        .foregroundColor(card.suit.color)
-                    Spacer()
-                }
-                .padding(.top, 5)
-                .padding(.leading, 6)
-
-                Spacer()
-
-                Image(systemName: card.suit.symbolName)
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundColor(card.suit.color)
-                    .offset(y: -3)
-
-                Spacer()
-            }
-
-            // Bottom-right subtle mirrored suit dot
-            VStack {
-                Spacer()
-                HStack {
-                    Spacer()
-                    Image(systemName: card.suit.symbolName)
-                        .font(.system(size: 7.5, weight: .bold))
-                        .foregroundColor(card.suit.color.opacity(0.55))
-                        .padding(.bottom, 5)
-                        .padding(.trailing, 6)
-                }
-            }
-
-            // Playful amber sticker dot when held
-            if card.isHeld {
-                VStack {
-                    Spacer()
-                    Text("HOLD")
-                        .font(.system(size: 6.5, weight: .black, design: .rounded))
-                        .foregroundColor(.black)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 1.5)
-                        .background(Capsule().fill(Theme.holdAmber))
-                        .offset(y: 5.5)
-                }
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: width * 0.16, style: .continuous)
+                            .stroke(Color.white.opacity(0.55), lineWidth: 1)
+                            .padding(3)
+                    )
+                    .overlay(
+                        Image(systemName: "suit.spade.fill")
+                            .font(.system(size: width * 0.34, weight: .bold))
+                            .foregroundColor(.white.opacity(0.85))
+                    )
             }
         }
-        .frame(width: 56, height: 73)
+        .frame(width: width, height: height)
     }
 }

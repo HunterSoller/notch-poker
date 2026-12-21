@@ -1,24 +1,23 @@
 import SwiftUI
 
-/// Floating pop-up sticker ("+10", "+3M", "×2!") shown during playful score cascades.
-struct ScorePop: Identifiable, Equatable {
-    let id = UUID()
-    let text: String
-    let color: Color
-    let slotIndex: Int // 0..4 for cards, -1 for center banner
-}
-
-/// Persistent high-score helper for Notch Poker.
+/// Persistent stats for 1v1 Heads-Up Notch Poker.
 enum PokerStats {
-    private static let key = "notchdeck.poker.best"
+    private static let winsKey = "notchdeck.holdem.wins"
+    private static let handsKey = "notchdeck.holdem.hands"
 
-    static var bestScore: Int {
-        UserDefaults.standard.integer(forKey: key)
+    static var matchesWon: Int {
+        UserDefaults.standard.integer(forKey: winsKey)
     }
 
-    static func record(score: Int) {
-        if score > bestScore {
-            UserDefaults.standard.set(score, forKey: key)
-        }
+    static var handsWon: Int {
+        UserDefaults.standard.integer(forKey: handsKey)
+    }
+
+    static func recordHandWin() {
+        UserDefaults.standard.set(handsWon + 1, forKey: handsKey)
+    }
+
+    static func recordMatchWin() {
+        UserDefaults.standard.set(matchesWon + 1, forKey: winsKey)
     }
 }

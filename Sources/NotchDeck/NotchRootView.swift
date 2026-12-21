@@ -108,7 +108,7 @@ struct NotchRootView: View {
                     .foregroundColor(.white.opacity(0.92))
             }
 
-            Text("· Best \(controller.poker.bestScore)")
+            Text("· Wins \(controller.poker.matchesWon)")
                 .font(.system(size: 9.5, weight: .semibold, design: .rounded))
                 .foregroundColor(.white.opacity(0.42))
                 .monospacedDigit()
@@ -134,8 +134,8 @@ struct NotchRootView: View {
                     symbol: "arrow.counterclockwise",
                     active: false,
                     tint: .white,
-                    help: "New run"
-                ) { controller.poker.startNewRun() }
+                    help: "New match ($500 each)"
+                ) { controller.poker.startNewMatch() }
 
                 iconButton(
                     symbol: "chevron.up",

@@ -83,13 +83,13 @@ final class NotchController: ObservableObject {
     @Published var isMuted: Bool = SoundEngine.shared.isMuted
     @Published var metrics: NotchMetrics
 
-    let poker = PokerEngine()
+    let poker = HoldemEngine()
 
-    // Sleek, compact Apple Dynamic Island proportions
-    let hostWidth: CGFloat = 440
-    let hostHeight: CGFloat = 240
-    let expandedWidth: CGFloat = 398
-    let expandedHeight: CGFloat = 208
+    // Compact Apple Dynamic Island size tailored for 1v1 Texas Hold'em
+    let hostWidth: CGFloat = 476
+    let hostHeight: CGFloat = 300
+    let expandedWidth: CGFloat = 436
+    let expandedHeight: CGFloat = 268
 
     var window: NotchWindow?
     private var trackingTimer: Timer?
@@ -261,7 +261,7 @@ final class NotchController: ObservableObject {
     }
 
     var hasActiveRunHint: Bool {
-        poker.stageScore > 0 && poker.phase != .gameOver
+        poker.pot > 0 && !poker.handEnded
     }
 }
 

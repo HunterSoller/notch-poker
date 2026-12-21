@@ -1,18 +1,13 @@
 import SwiftUI
 
 enum CardSuit: String, CaseIterable {
-    case spades = "♠"
-    case hearts = "♥"
-    case diamonds = "♦"
-    case clubs = "♣"
+    case spades = "spade"
+    case hearts = "heart"
+    case diamonds = "diamond"
+    case clubs = "club"
 
-    var isRed: Bool {
-        self == .hearts || self == .diamonds
-    }
-
-    var color: Color {
-        isRed ? Theme.suitRed : Theme.suitInk
-    }
+    var isRed: Bool { self == .hearts || self == .diamonds }
+    var color: Color { isRed ? Theme.suitRed : Theme.suitInk }
 
     var symbolName: String {
         switch self {
@@ -28,9 +23,6 @@ struct PlayingCard: Identifiable, Equatable {
     let id = UUID()
     let rank: Int // 2...14 (11=J, 12=Q, 13=K, 14=A)
     let suit: CardSuit
-    var isHeld: Bool = false
-    var isBouncing: Bool = false
-    var restingTilt: Double = 0
 
     var rankLabel: String {
         switch rank {
@@ -39,14 +31,6 @@ struct PlayingCard: Identifiable, Equatable {
         case 13: return "K"
         case 14: return "A"
         default: return "\(rank)"
-        }
-    }
-
-    var chipValue: Int {
-        switch rank {
-        case 14: return 11
-        case 11, 12, 13: return 10
-        default: return rank
         }
     }
 
@@ -61,397 +45,665 @@ struct PlayingCard: Identifiable, Equatable {
     }
 }
 
-enum PokerHandRank: String, Equatable {
-    case highCard = "HIGH"
-    case pair = "PAIR"
-    case twoPair = "2 PAIR"
-    case trips = "TRIPS"
-    case straight = "STRAIGHT"
-    case flush = "FLUSH"
-    case fullHouse = "FULL HSE"
-    case quads = "QUADS"
-    case straightFlush = "ST FLUSH"
-    case royalFlush = "ROYAL!"
+/// Comparable 5-card Texas Hold'em hand rank with full kicker tie-breaking.
+struct HandScore: Comparable, Equatable {
+    let category: Int // 0=High Card ... 9=Royal Flush
+    let kickers: [Int]
+    let cardsUsed: Set<UUID>
 
-    var baseChips: Int {
-        switch self {
-        case .highCard: return 8
-        case .pair: return 16
-        case .twoPair: return 28
-        case .trips: return 40
-        case .straight: return 54
-        case .flush: return 60
-        case .fullHouse: return 74
-        case .quads: return 105
-        case .straightFlush: return 130
-        case .royalFlush: return 180
+    var label: String {
+        switch category {
+        case 0: return "High Card"
+        case 1: return "Pair"
+        case 2: return "Two Pair"
+        case 3: return "Three of a Kind"
+        case 4: return "Straight"
+        case 5: return "Flush"
+        case 6: return "Full House"
+        case 7: return "Four of a Kind"
+        case 8: return "Straight Flush"
+        case 9: return "Royal Flush"
+        default: return "High Card"
         }
     }
 
-    var baseMult: Int {
-        switch self {
-        case .highCard: return 1
-        case .pair: return 2
-        case .twoPair: return 3
-        case .trips: return 4
-        case .straight: return 5
-        case .flush: return 5
-        case .fullHouse: return 6
-        case .quads: return 8
-        case .straightFlush: return 10
-        case .royalFlush: return 14
+    var shortLabel: String {
+        switch category {
+        case 0: return "High \(Self.rankName(kickers.first ?? 0))"
+        case 1: return "Pair \(Self.rankName(kickers.first ?? 0))s"
+        case 2: return "Two Pair"
+        case 3: return "Trips \(Self.rankName(kickers.first ?? 0))s"
+        case 4: return "Straight"
+        case 5: return "Flush"
+        case 6: return "Full House"
+        case 7: return "Quads!"
+        case 8: return "St. Flush!"
+        case 9: return "Royal!"
+        default: return "High"
         }
     }
 
     var badgeColor: Color {
-        switch self {
-        case .highCard: return Color.white.opacity(0.45)
-        case .pair, .twoPair: return Theme.chipsBlue
-        case .trips, .straight: return Theme.drawMint
-        case .flush, .fullHouse: return Theme.charmViolet
-        case .quads, .straightFlush: return Theme.holdAmber
-        case .royalFlush: return Theme.multCoral
+        switch category {
+        case 0: return Color.white.opacity(0.45)
+        case 1, 2: return Theme.chipsBlue
+        case 3, 4: return Theme.drawMint
+        case 5, 6: return Theme.charmViolet
+        case 7, 8: return Theme.holdAmber
+        default: return Theme.multCoral
+        }
+    }
+
+    static func < (lhs: HandScore, rhs: HandScore) -> Bool {
+        if lhs.category != rhs.category { return lhs.category < rhs.category }
+        let n = min(lhs.kickers.count, rhs.kickers.count)
+        for i in 0..<n {
+            if lhs.kickers[i] != rhs.kickers[i] {
+                return lhs.kickers[i] < rhs.kickers[i]
+            }
+        }
+        return false
+    }
+
+    static func == (lhs: HandScore, rhs: HandScore) -> Bool {
+        lhs.category == rhs.category && lhs.kickers == rhs.kickers
+    }
+
+    private static func rankName(_ r: Int) -> String {
+        switch r {
+        case 11: return "J"
+        case 12: return "Q"
+        case 13: return "K"
+        case 14: return "A"
+        default: return "\(r)"
         }
     }
 }
 
-/// Cute compact Balatro-style passive poker sticker ("Charm").
-struct PokerCharm: Identifiable, Equatable {
-    let id: String
-    let label: String
-    let icon: String
-    let effect: String
-    let color: Color
-
-    static let pool: [PokerCharm] = [
-        PokerCharm(id: "hearts_love", label: "HEARTS", icon: "heart.fill", effect: "+2 Mult per ♥", color: Theme.multCoral),
-        PokerCharm(id: "face_fan", label: "FACES", icon: "crown.fill", effect: "+10 Chips per J/Q/K", color: Theme.holdAmber),
-        PokerCharm(id: "pair_pop", label: "DUOS", icon: "sparkles", effect: "×2 Mult on Pair+", color: Theme.charmViolet),
-        PokerCharm(id: "black_ink", label: "SPADE+", icon: "suit.spade.fill", effect: "+8 Chips per ♠/♣", color: Theme.chipsBlue),
-        PokerCharm(id: "ace_spark", label: "ACES", icon: "star.fill", effect: "+4 Mult per Ace", color: Theme.holdAmber),
-        PokerCharm(id: "mint_even", label: "EVENS", icon: "circle.grid.2x2.fill", effect: "+6 Chips per even", color: Theme.drawMint),
-        PokerCharm(id: "red_rush", label: "CHERRY", icon: "suit.diamond.fill", effect: "+1 Mult per ♥/♦", color: Theme.multCoral),
-        PokerCharm(id: "final_push", label: "CLUTCH", icon: "bolt.fill", effect: "+5 Mult last hand", color: Theme.charmViolet)
-    ]
+enum Street: Int, Equatable {
+    case preflop = 0
+    case flop = 1
+    case turn = 2
+    case river = 3
+    case showdown = 4
 }
 
-enum PokerPhase: Equatable {
-    case playing
-    case scoring
-    case shop
-    case gameOver
+enum TurnOwner: Equatable {
+    case player
+    case bot
+    case none
 }
 
+enum MatchOutcome: Equatable {
+    case ongoing
+    case playerWonMatch
+    case botWonMatch
+}
+
+/// Snappy 1v1 Heads-Up Texas Hold'em Poker Engine.
 @MainActor
-final class PokerEngine: ObservableObject {
-    @Published var hand: [PlayingCard] = []
-    @Published var charms: [PokerCharm] = []
-    @Published var shopOptions: [PokerCharm] = []
-    @Published var phase: PokerPhase = .playing
+final class HoldemEngine: ObservableObject {
+    // Stacks & blinds
+    let startingStack = 500
+    let smallBlind = 10
+    let bigBlind = 20
 
-    @Published var stage: Int = 1
-    @Published var stageScore: Int = 0
-    @Published var stageTarget: Int = 100
-    @Published var totalScore: Int = 0
-    @Published var bestScore: Int = PokerStats.bestScore
+    @Published var playerChips: Int = 500
+    @Published var botChips: Int = 500
+    @Published var pot: Int = 0
+    @Published var playerBet: Int = 0
+    @Published var botBet: Int = 0
+    @Published var playerIsButton: Bool = true
 
-    @Published var handsLeft: Int = 4
-    @Published var drawsLeft: Int = 2
+    // Cards
+    @Published var playerHand: [PlayingCard] = []
+    @Published var botHand: [PlayingCard] = []
+    @Published var community: [PlayingCard] = []
 
-    @Published var liveChips: Int = 0
-    @Published var liveMult: Double = 1.0
-    @Published var activeCharmIndex: Int? = nil
-    @Published var pops: [ScorePop] = []
+    // Round state
+    @Published var street: Street = .preflop
+    @Published var turn: TurnOwner = .none
+    @Published var botCardsRevealed: Bool = false
+    @Published var winningCardIDs: Set<UUID> = []
+    @Published var statusText: String = ""
+    @Published var botActionBubble: String? = nil
+    @Published var playerActionBubble: String? = nil
+    @Published var handEnded: Bool = false
+    @Published var outcome: MatchOutcome = .ongoing
+    @Published var matchesWon: Int = PokerStats.matchesWon
     @Published var shakeTrigger: CGFloat = 0
 
+    // Internal betting state
     private var deck: [PlayingCard] = []
-    private var scoringTask: Task<Void, Never>?
+    private var actionsThisStreet: Int = 0
+    private var botTask: Task<Void, Never>?
 
     init() {
-        startNewRun(playSound: false)
+        startNewMatch(playSound: false)
     }
 
-    var currentHandRank: PokerHandRank {
-        Self.evaluate(hand)
+    var currentStreetHighBet: Int { max(playerBet, botBet) }
+    var playerToCall: Int { max(0, botBet - playerBet) }
+    var botToCall: Int { max(0, playerBet - botBet) }
+
+    var playerRaiseAmount: Int {
+        // Clean, snappy default raise increment based on street
+        let base = (street == .preflop || street == .flop) ? 40 : 60
+        let maxTotal = playerBet + playerChips
+        let minTotal = botBet + min(bigBlind, max(0, maxTotal - botBet))
+        return max(0, min(maxTotal, max(minTotal, botBet + base)) - playerBet)
     }
 
-    func startNewRun(playSound: Bool = true) {
-        scoringTask?.cancel()
-        totalScore = 0
-        charms = [PokerCharm.pool[0]] // Start with Hearts charm so every run feels lively right away!
-        setupStage(1, playSound: playSound)
+    var canPlayerRaise: Bool {
+        guard turn == .player, !handEnded, outcome == .ongoing else { return false }
+        return playerChips > playerToCall && botChips > 0
     }
 
-    private func setupStage(_ num: Int, playSound: Bool) {
-        stage = num
-        stageScore = 0
-        let targets = [100, 220, 400, 680, 1080, 1650, 2450]
-        stageTarget = num <= targets.count ? targets[num - 1] : Int(Double(targets.last!) * pow(1.48, Double(num - targets.count)))
-        handsLeft = 4
-        drawsLeft = 2
-        activeCharmIndex = nil
-        pops = []
-        phase = .playing
+    var playerBestHand: HandScore? {
+        guard playerHand.count == 2 else { return nil }
+        return Self.evaluateBest(hole: playerHand, board: community)
+    }
+
+    var botBestHand: HandScore? {
+        guard botHand.count == 2 else { return nil }
+        return Self.evaluateBest(hole: botHand, board: community)
+    }
+
+    // MARK: - Match & Hand Lifecycle
+
+    func startNewMatch(playSound: Bool = true) {
+        botTask?.cancel()
+        playerChips = startingStack
+        botChips = startingStack
+        outcome = .ongoing
+        playerIsButton = true
+        dealNextHand(playSound: playSound)
+    }
+
+    func dealNextHand(playSound: Bool = true) {
+        guard outcome == .ongoing else {
+            startNewMatch(playSound: playSound)
+            return
+        }
+        botTask?.cancel()
+
+        // Alternate dealer button each hand
+        if pot > 0 || !playerHand.isEmpty {
+            playerIsButton.toggle()
+        }
+
         deck = PlayingCard.fullDeck()
-        dealFreshHand(playSound: playSound)
-    }
+        community = []
+        playerHand = [drawCard(), drawCard()]
+        botHand = [drawCard(), drawCard()]
+        botCardsRevealed = false
+        winningCardIDs = []
+        botActionBubble = nil
+        playerActionBubble = nil
+        pot = 0
+        playerBet = 0
+        botBet = 0
+        street = .preflop
+        handEnded = false
+        actionsThisStreet = 0
 
-    private func drawOne() -> PlayingCard {
-        if deck.isEmpty {
-            deck = PlayingCard.fullDeck()
-        }
-        var card = deck.removeLast()
-        card.restingTilt = Double.random(in: -2.6...2.6)
-        return card
-    }
-
-    private func dealFreshHand(playSound: Bool) {
-        hand = (0..<5).map { _ in drawOne() }
-        updatePreview()
-        if playSound {
-            SoundEngine.shared.playCardDeal(count: 5)
-        }
-    }
-
-    private func updatePreview() {
-        let rank = Self.evaluate(hand)
-        liveChips = rank.baseChips
-        liveMult = Double(rank.baseMult)
-    }
-
-    func toggleHold(_ index: Int) {
-        guard phase == .playing, hand.indices.contains(index) else { return }
-        hand[index].isHeld.toggle()
-        SoundEngine.shared.playCardHold(held: hand[index].isHeld)
-        withAnimation(Theme.squish) {
-            hand[index].isBouncing = true
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in
-            guard let self, self.hand.indices.contains(index) else { return }
-            self.hand[index].isBouncing = false
-        }
-    }
-
-    /// Replace all unheld cards (if player didn't hold any, swaps all 5 for a fresh draw).
-    func drawReplacements() {
-        guard phase == .playing, drawsLeft > 0 else { return }
-        let replaceIndices = hand.indices.filter { !hand[$0].isHeld }
-        guard !replaceIndices.isEmpty else { return }
-
-        drawsLeft -= 1
-        SoundEngine.shared.playCardDeal(count: replaceIndices.count)
-
-        for i in replaceIndices {
-            var next = drawOne()
-            next.isHeld = false
-            next.isBouncing = true
-            withAnimation(Theme.squish) {
-                hand[i] = next
-            }
-        }
-        updatePreview()
-
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
-            guard let self else { return }
-            for i in self.hand.indices {
-                self.hand[i].isBouncing = false
-            }
-        }
-    }
-
-    func playHand() {
-        guard phase == .playing else { return }
-        phase = .scoring
-        handsLeft -= 1
-        pops = []
-        activeCharmIndex = nil
-
-        let snapshotHand = hand
-        let snapshotCharms = charms
-        let handRank = Self.evaluate(snapshotHand)
-        let isLastHand = (handsLeft == 0)
-
-        scoringTask?.cancel()
-        scoringTask = Task { @MainActor in
-            var chips = handRank.baseChips
-            var mult = Double(handRank.baseMult)
-            self.liveChips = chips
-            self.liveMult = mult
-            SoundEngine.shared.playChipTick(step: 0)
-            try? await Task.sleep(nanoseconds: 120_000_000)
-
-            // 1) Pop each card left-to-right to add its chip value
-            for (idx, card) in snapshotHand.enumerated() {
-                guard !Task.isCancelled else { return }
-                let gain = card.chipValue
-                chips += gain
-                self.liveChips = chips
-
-                withAnimation(Theme.pop) {
-                    self.hand[idx].isBouncing = true
-                }
-                self.pushPop(ScorePop(text: "+\(gain)", color: Theme.chipsBlue, slotIndex: idx))
-                SoundEngine.shared.playChipTick(step: idx + 1)
-
-                try? await Task.sleep(nanoseconds: 95_000_000)
-                withAnimation(.easeOut(duration: 0.12)) {
-                    self.hand[idx].isBouncing = false
-                }
-            }
-
-            // 2) Fire active Charms left-to-right
-            for (cIdx, charm) in snapshotCharms.enumerated() {
-                guard !Task.isCancelled else { return }
-                let fx = Self.applyCharm(charm, hand: snapshotHand, rank: handRank, isLastHand: isLastHand)
-                guard fx.triggered else { continue }
-
-                withAnimation(Theme.pop) {
-                    self.activeCharmIndex = cIdx
-                }
-                if fx.addChips > 0 {
-                    chips += fx.addChips
-                    self.liveChips = chips
-                    self.pushPop(ScorePop(text: "+\(fx.addChips)", color: Theme.chipsBlue, slotIndex: -1))
-                    SoundEngine.shared.playChipTick(step: 6)
-                }
-                if fx.addMult > 0 {
-                    mult += Double(fx.addMult)
-                    self.liveMult = mult
-                    self.pushPop(ScorePop(text: "+\(fx.addMult)M", color: Theme.multCoral, slotIndex: -1))
-                    SoundEngine.shared.playMultPop(step: cIdx + 1)
-                    self.shakeTrigger += 1
-                }
-                if fx.timesMult > 1.0 {
-                    mult *= fx.timesMult
-                    self.liveMult = mult
-                    self.pushPop(ScorePop(text: "×\(Int(fx.timesMult))!", color: Theme.charmViolet, slotIndex: -1))
-                    SoundEngine.shared.playMultPop(step: cIdx + 4)
-                    self.shakeTrigger += 1.4
-                }
-                try? await Task.sleep(nanoseconds: 210_000_000)
-            }
-
-            self.activeCharmIndex = nil
-            let earned = Int((Double(chips) * mult).rounded())
-            self.stageScore += earned
-            self.totalScore += earned
-            if self.totalScore > self.bestScore {
-                self.bestScore = self.totalScore
-                PokerStats.record(score: self.totalScore)
-            }
-
-            SoundEngine.shared.playCashOut()
-            self.shakeTrigger += (earned >= 90 ? 1.8 : 0.9)
-            self.pushPop(ScorePop(text: "+\(earned)!", color: Theme.holdAmber, slotIndex: -1))
-            try? await Task.sleep(nanoseconds: 380_000_000)
-            self.pops = []
-
-            if self.stageScore >= self.stageTarget {
-                SoundEngine.shared.playStageClear()
-                self.openShop()
-            } else if self.handsLeft <= 0 {
-                SoundEngine.shared.playBust()
-                self.phase = .gameOver
-            } else {
-                self.drawsLeft = 2
-                self.phase = .playing
-                self.dealFreshHand(playSound: true)
-            }
-        }
-    }
-
-    private func openShop() {
-        let owned = Set(charms.map(\.id))
-        let candidates = PokerCharm.pool.filter { !owned.contains($0.id) }.shuffled()
-        shopOptions = Array(candidates.prefix(3))
-        if shopOptions.isEmpty {
-            setupStage(stage + 1, playSound: true)
+        // Heads-up rule: Button posts Small Blind and acts FIRST preflop
+        if playerIsButton {
+            postBlind(isPlayer: true, amount: smallBlind)
+            postBlind(isPlayer: false, amount: bigBlind)
+            statusText = "Your turn"
+            turn = .player
         } else {
-            phase = .shop
+            postBlind(isPlayer: false, amount: smallBlind)
+            postBlind(isPlayer: true, amount: bigBlind)
+            statusText = "Bot thinking…"
+            turn = .bot
+        }
+
+        if playSound {
+            SoundEngine.shared.playCardDeal(count: 4)
+        }
+
+        // If either player is already all-in from blinds, auto-run board
+        if playerChips == 0 || botChips == 0 {
+            if playerBet == botBet {
+                runOutBoardToShowdown()
+                return
+            }
+        }
+
+        if turn == .bot {
+            scheduleBotMove()
         }
     }
 
-    func pickCharm(_ charm: PokerCharm) {
-        guard phase == .shop else { return }
-        SoundEngine.shared.playPickCharm()
-        if charms.count >= 3 {
-            charms.removeFirst()
-        }
-        charms.append(charm)
-        setupStage(stage + 1, playSound: true)
+    private func drawCard() -> PlayingCard {
+        if deck.isEmpty { deck = PlayingCard.fullDeck() }
+        return deck.removeLast()
     }
 
-    func skipShop() {
-        guard phase == .shop else { return }
-        setupStage(stage + 1, playSound: true)
-    }
-
-    private func pushPop(_ pop: ScorePop) {
-        pops.append(pop)
-        if pops.count > 6 { pops.removeFirst() }
-        let id = pop.id
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-            self?.pops.removeAll(where: { $0.id == id })
+    private func postBlind(isPlayer: Bool, amount: Int) {
+        if isPlayer {
+            let posted = min(playerChips, amount)
+            playerChips -= posted
+            playerBet += posted
+            pot += posted
+        } else {
+            let posted = min(botChips, amount)
+            botChips -= posted
+            botBet += posted
+            pot += posted
         }
     }
 
-    // MARK: - Poker Hand Evaluator
+    // MARK: - Player Actions
 
-    static func evaluate(_ cards: [PlayingCard]) -> PokerHandRank {
-        guard cards.count == 5 else { return .highCard }
-        let ranks = cards.map(\.rank).sorted()
-        var freqMap: [Int: Int] = [:]
-        for r in ranks { freqMap[r, default: 0] += 1 }
-        let counts = freqMap.values.sorted(by: >)
+    func playerFold() {
+        guard turn == .player, !handEnded else { return }
+        SoundEngine.shared.playBust()
+        playerActionBubble = "FOLD"
+        finishHand(winner: .bot, reason: "You folded")
+    }
 
+    func playerCheckOrCall() {
+        guard turn == .player, !handEnded else { return }
+        let toCall = playerToCall
+        if toCall == 0 {
+            SoundEngine.shared.playCardHold(held: false)
+            playerActionBubble = "CHECK"
+        } else {
+            let paid = min(playerChips, toCall)
+            playerChips -= paid
+            playerBet += paid
+            pot += paid
+            SoundEngine.shared.playChipTick(step: 3)
+            playerActionBubble = playerChips == 0 ? "ALL-IN" : "CALL $\(paid)"
+        }
+        actionsThisStreet += 1
+        afterAction(actorIsPlayer: true)
+    }
+
+    func playerRaise() {
+        guard canPlayerRaise else { return }
+        let putIn = playerRaiseAmount
+        let actual = min(playerChips, putIn)
+        guard actual > playerToCall else {
+            playerCheckOrCall()
+            return
+        }
+        playerChips -= actual
+        playerBet += actual
+        pot += actual
+        SoundEngine.shared.playMultPop(step: 2)
+        playerActionBubble = playerChips == 0 ? "ALL-IN!" : "RAISE $\(playerBet)"
+        actionsThisStreet = 1 // Opponent must respond!
+        afterAction(actorIsPlayer: true)
+    }
+
+    // MARK: - Street Progression
+
+    private func afterAction(actorIsPlayer: Bool) {
+        // Check if street betting is complete:
+        // Both players have equal bets AND at least 2 actions occurred on this street
+        // (OR one player is all-in with bets covered).
+        let betsEven = (playerBet == botBet)
+        let someoneAllIn = (playerChips == 0 || botChips == 0)
+
+        if someoneAllIn && (betsEven || (actorIsPlayer && playerBet >= botBet) || (!actorIsPlayer && botBet >= playerBet)) {
+            turn = .none
+            runOutBoardToShowdown()
+            return
+        }
+
+        if betsEven && actionsThisStreet >= 2 {
+            advanceStreet()
+            return
+        }
+
+        // Pass turn to opponent
+        if actorIsPlayer {
+            turn = .bot
+            statusText = "Bot thinking…"
+            scheduleBotMove()
+        } else {
+            turn = .player
+            statusText = playerToCall > 0 ? "Call $\(playerToCall)?" : "Your turn"
+        }
+    }
+
+    private func advanceStreet() {
+        playerBet = 0
+        botBet = 0
+        actionsThisStreet = 0
+        playerActionBubble = nil
+        botActionBubble = nil
+
+        switch street {
+        case .preflop:
+            street = .flop
+            community.append(contentsOf: [drawCard(), drawCard(), drawCard()])
+            SoundEngine.shared.playCardDeal(count: 3)
+        case .flop:
+            street = .turn
+            community.append(drawCard())
+            SoundEngine.shared.playCardDeal(count: 1)
+        case .turn:
+            street = .river
+            community.append(drawCard())
+            SoundEngine.shared.playCardDeal(count: 1)
+        case .river:
+            resolveShowdown()
+            return
+        case .showdown:
+            return
+        }
+
+        // Postflop heads-up rule: Big Blind (non-button) acts FIRST
+        if playerIsButton {
+            turn = .bot
+            statusText = "Bot thinking…"
+            scheduleBotMove()
+        } else {
+            turn = .player
+            statusText = "Your turn"
+        }
+    }
+
+    private func runOutBoardToShowdown() {
+        botCardsRevealed = true
+        statusText = "All-in!"
+        botTask?.cancel()
+        botTask = Task { @MainActor in
+            while self.community.count < 5 {
+                try? await Task.sleep(nanoseconds: 520_000_000)
+                guard !Task.isCancelled else { return }
+                if self.community.isEmpty {
+                    self.street = .flop
+                    self.community.append(contentsOf: [self.drawCard(), self.drawCard(), self.drawCard()])
+                    SoundEngine.shared.playCardDeal(count: 3)
+                } else if self.community.count == 3 {
+                    self.street = .turn
+                    self.community.append(self.drawCard())
+                    SoundEngine.shared.playCardDeal(count: 1)
+                } else {
+                    self.street = .river
+                    self.community.append(self.drawCard())
+                    SoundEngine.shared.playCardDeal(count: 1)
+                }
+            }
+            try? await Task.sleep(nanoseconds: 420_000_000)
+            guard !Task.isCancelled else { return }
+            self.resolveShowdown()
+        }
+    }
+
+    private func resolveShowdown() {
+        street = .showdown
+        botCardsRevealed = true
+        turn = .none
+
+        let pScore = Self.evaluateBest(hole: playerHand, board: community)
+        let bScore = Self.evaluateBest(hole: botHand, board: community)
+
+        if pScore > bScore {
+            winningCardIDs = pScore.cardsUsed
+            finishHand(winner: .player, reason: "You win! \(pScore.shortLabel)")
+        } else if bScore > pScore {
+            winningCardIDs = bScore.cardsUsed
+            finishHand(winner: .bot, reason: "Bot wins · \(bScore.shortLabel)")
+        } else {
+            // Split pot evenly
+            let half = pot / 2
+            playerChips += half
+            botChips += (pot - half)
+            winningCardIDs = pScore.cardsUsed.union(bScore.cardsUsed)
+            handEnded = true
+            statusText = "Split pot! \(pScore.shortLabel)"
+            SoundEngine.shared.playChipTick(step: 5)
+            checkMatchEnd()
+        }
+    }
+
+    private enum Winner { case player, bot }
+
+    private func finishHand(winner: Winner, reason: String) {
+        handEnded = true
+        turn = .none
+        statusText = reason
+
+        if winner == .player {
+            playerChips += pot
+            PokerStats.recordHandWin()
+            SoundEngine.shared.playCashOut()
+        } else {
+            botChips += pot
+            shakeTrigger += 1.2
+            SoundEngine.shared.playBust()
+        }
+        checkMatchEnd()
+    }
+
+    private func checkMatchEnd() {
+        if botChips <= 0 {
+            outcome = .playerWonMatch
+            matchesWon += 1
+            PokerStats.recordMatchWin()
+            statusText = "You busted the Bot!"
+            SoundEngine.shared.playStageClear()
+        } else if playerChips <= 0 {
+            outcome = .botWonMatch
+            statusText = "Bot took your stack"
+        }
+    }
+
+    // MARK: - Playful, Smart Bot AI
+
+    private func scheduleBotMove() {
+        botTask?.cancel()
+        botTask = Task { @MainActor in
+            let delay = UInt64(Double.random(in: 0.42...0.72) * 1_000_000_000)
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled, self.turn == .bot, !self.handEnded else { return }
+            self.executeBotDecision()
+        }
+    }
+
+    private func executeBotDecision() {
+        let toCall = botToCall
+        let strength = botHandStrength() // 0.0 ... 1.0
+        let bluffRoll = Double.random(in: 0...1)
+
+        // Decision when facing a bet
+        if toCall > 0 {
+            let potOdds = Double(toCall) / Double(max(1, pot + toCall))
+            if botChips <= toCall {
+                // Calling all-in
+                if strength >= 0.42 || bluffRoll < 0.14 {
+                    botCall(toCall)
+                } else {
+                    botFold()
+                }
+                return
+            }
+
+            if strength > 0.72 {
+                if bluffRoll < 0.58 {
+                    botRaise()
+                } else {
+                    botCall(toCall)
+                }
+            } else if strength >= potOdds + 0.10 || bluffRoll < 0.22 {
+                botCall(toCall)
+            } else {
+                botFold()
+            }
+            return
+        }
+
+        // Decision when checked to / first to act
+        if strength > 0.68 && bluffRoll < 0.68 {
+            botRaise()
+        } else if strength > 0.45 && bluffRoll < 0.30 {
+            botRaise()
+        } else if bluffRoll < 0.16 && botChips >= bigBlind * 2 {
+            botRaise() // cheeky bluff!
+        } else {
+            SoundEngine.shared.playCardHold(held: false)
+            botActionBubble = "CHECK"
+            actionsThisStreet += 1
+            afterAction(actorIsPlayer: false)
+        }
+    }
+
+    private func botFold() {
+        SoundEngine.shared.playCashOut()
+        botActionBubble = "FOLD"
+        finishHand(winner: .player, reason: "Bot folded!")
+    }
+
+    private func botCall(_ toCall: Int) {
+        let paid = min(botChips, toCall)
+        botChips -= paid
+        botBet += paid
+        pot += paid
+        SoundEngine.shared.playChipTick(step: 2)
+        botActionBubble = botChips == 0 ? "ALL-IN" : "CALL $\(paid)"
+        actionsThisStreet += 1
+        afterAction(actorIsPlayer: false)
+    }
+
+    private func botRaise() {
+        let step = (street == .preflop || street == .flop) ? 40 : 60
+        let targetTotal = min(botBet + botChips, max(playerBet + bigBlind, playerBet + step))
+        let putIn = targetTotal - botBet
+        guard putIn > botToCall else {
+            botCall(botToCall)
+            return
+        }
+        botChips -= putIn
+        botBet += putIn
+        pot += putIn
+        SoundEngine.shared.playMultPop(step: 1)
+        botActionBubble = botChips == 0 ? "ALL-IN!" : "RAISE $\(botBet)"
+        actionsThisStreet = 1
+        afterAction(actorIsPlayer: false)
+    }
+
+    private func botHandStrength() -> Double {
+        if community.isEmpty {
+            // Preflop 2-card heuristic
+            guard botHand.count == 2 else { return 0.3 }
+            let r1 = botHand[0].rank
+            let r2 = botHand[1].rank
+            let high = Double(max(r1, r2))
+            let low = Double(min(r1, r2))
+            let suited = botHand[0].suit == botHand[1].suit
+            let paired = r1 == r2
+            if paired { return min(1.0, 0.56 + high * 0.032) }
+            var s = (high + low * 0.6) / 24.0
+            if suited { s += 0.10 }
+            if abs(r1 - r2) <= 2 { s += 0.06 }
+            return min(0.95, s)
+        } else {
+            let best = Self.evaluateBest(hole: botHand, board: community)
+            let base: Double
+            switch best.category {
+            case 0: base = 0.24 + Double(best.kickers.first ?? 2) * 0.014
+            case 1: base = 0.50 + Double(best.kickers.first ?? 2) * 0.016
+            case 2: base = 0.72
+            case 3: base = 0.82
+            case 4: base = 0.88
+            case 5: base = 0.91
+            case 6: base = 0.95
+            default: base = 0.99
+            }
+            return min(1.0, base)
+        }
+    }
+
+    // MARK: - Exact Best-5-of-N Hold'em Evaluator
+
+    static func evaluateBest(hole: [PlayingCard], board: [PlayingCard]) -> HandScore {
+        let all = hole + board
+        if all.count < 5 {
+            // Preflop convenience label (Pair or High Card)
+            if hole.count == 2 && hole[0].rank == hole[1].rank {
+                return HandScore(category: 1, kickers: [hole[0].rank], cardsUsed: Set(hole.map(\.id)))
+            }
+            let sorted = hole.sorted(by: { $0.rank > $1.rank })
+            return HandScore(category: 0, kickers: sorted.map(\.rank), cardsUsed: Set(sorted.prefix(1).map(\.id)))
+        }
+
+        var best: HandScore? = nil
+        let n = all.count
+        for i in 0..<(n - 4) {
+            for j in (i + 1)..<(n - 3) {
+                for k in (j + 1)..<(n - 2) {
+                    for l in (k + 1)..<(n - 1) {
+                        for m in (l + 1)..<n {
+                            let five = [all[i], all[j], all[k], all[l], all[m]]
+                            let score = evaluateFive(five)
+                            if best == nil || score > best! {
+                                best = score
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return best!
+    }
+
+    private static func evaluateFive(_ cards: [PlayingCard]) -> HandScore {
+        let sortedRanks = cards.map(\.rank).sorted(by: >)
+        let ids = Set(cards.map(\.id))
         let isFlush = Set(cards.map(\.suit)).count == 1
-        let uniqueRanks = Array(Set(ranks)).sorted()
-        let isWheel = uniqueRanks == [2, 3, 4, 5, 14]
-        let isNormalStraight = uniqueRanks.count == 5 && (uniqueRanks.last! - uniqueRanks.first! == 4)
+
+        let uniqueAsc = Array(Set(sortedRanks)).sorted()
+        let isWheel = (uniqueAsc == [2, 3, 4, 5, 14])
+        let isNormalStraight = (uniqueAsc.count == 5 && uniqueAsc.last! - uniqueAsc.first! == 4)
         let isStraight = isNormalStraight || isWheel
+        let straightHigh = isWheel ? 5 : (uniqueAsc.last ?? 0)
+
+        var freq: [Int: Int] = [:]
+        for r in sortedRanks { freq[r, default: 0] += 1 }
+        // Sort by frequency desc, then rank desc
+        let groups = freq.sorted {
+            if $0.value != $1.value { return $0.value > $1.value }
+            return $0.key > $1.key
+        }
 
         if isFlush && isStraight {
-            return ranks == [10, 11, 12, 13, 14] ? .royalFlush : .straightFlush
+            if straightHigh == 14 {
+                return HandScore(category: 9, kickers: [14], cardsUsed: ids)
+            }
+            return HandScore(category: 8, kickers: [straightHigh], cardsUsed: ids)
         }
-        if counts.first == 4 { return .quads }
-        if counts == [3, 2] { return .fullHouse }
-        if isFlush { return .flush }
-        if isStraight { return .straight }
-        if counts.first == 3 { return .trips }
-        if counts == [2, 2, 1] { return .twoPair }
-        if counts.first == 2 { return .pair }
-        return .highCard
-    }
-
-    private struct CharmFX {
-        var triggered: Bool { addChips > 0 || addMult > 0 || timesMult > 1.0 }
-        var addChips: Int = 0
-        var addMult: Int = 0
-        var timesMult: Double = 1.0
-    }
-
-    private static func applyCharm(_ charm: PokerCharm, hand: [PlayingCard], rank: PokerHandRank, isLastHand: Bool) -> CharmFX {
-        var fx = CharmFX()
-        switch charm.id {
-        case "hearts_love":
-            fx.addMult = hand.filter { $0.suit == .hearts }.count * 2
-        case "face_fan":
-            fx.addChips = hand.filter { $0.rank >= 11 && $0.rank <= 13 }.count * 10
-        case "pair_pop":
-            if rank != .highCard { fx.timesMult = 2.0 }
-        case "black_ink":
-            fx.addChips = hand.filter { !$0.suit.isRed }.count * 8
-        case "ace_spark":
-            fx.addMult = hand.filter { $0.rank == 14 }.count * 4
-        case "mint_even":
-            fx.addChips = hand.filter { $0.rank <= 10 && $0.rank % 2 == 0 }.count * 6
-        case "red_rush":
-            fx.addMult = hand.filter { $0.suit.isRed }.count
-        case "final_push":
-            if isLastHand { fx.addMult = 5 }
-        default:
-            break
+        if groups[0].value == 4 {
+            return HandScore(category: 7, kickers: [groups[0].key, groups[1].key], cardsUsed: ids)
         }
-        return fx
+        if groups[0].value == 3 && groups[1].value == 2 {
+            return HandScore(category: 6, kickers: [groups[0].key, groups[1].key], cardsUsed: ids)
+        }
+        if isFlush {
+            return HandScore(category: 5, kickers: sortedRanks, cardsUsed: ids)
+        }
+        if isStraight {
+            return HandScore(category: 4, kickers: [straightHigh], cardsUsed: ids)
+        }
+        if groups[0].value == 3 {
+            let kickers = [groups[0].key] + groups.dropFirst().map(\.key)
+            return HandScore(category: 3, kickers: kickers, cardsUsed: ids)
+        }
+        if groups[0].value == 2 && groups[1].value == 2 {
+            let highPair = max(groups[0].key, groups[1].key)
+            let lowPair = min(groups[0].key, groups[1].key)
+            return HandScore(category: 2, kickers: [highPair, lowPair, groups[2].key], cardsUsed: ids)
+        }
+        if groups[0].value == 2 {
+            let kickers = [groups[0].key] + groups.dropFirst().map(\.key)
+            return HandScore(category: 1, kickers: kickers, cardsUsed: ids)
+        }
+        return HandScore(category: 0, kickers: sortedRanks, cardsUsed: ids)
     }
 }

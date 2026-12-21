@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menu.addItem(NSMenuItem.separator())
 
-        let resetItem = NSMenuItem(title: "New Run", action: #selector(newRun), keyEquivalent: "r")
+        let resetItem = NSMenuItem(title: "New Match ($500 each)", action: #selector(newRun), keyEquivalent: "r")
         resetItem.target = self
         menu.addItem(resetItem)
 
@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func togglePin() { controller.togglePin() }
     @objc private func toggleMute() { controller.toggleMute() }
     @objc private func newRun() {
-        controller.poker.startNewRun()
+        controller.poker.startNewMatch()
         controller.expand()
     }
     @objc private func quitApp() { NSApp.terminate(nil) }
