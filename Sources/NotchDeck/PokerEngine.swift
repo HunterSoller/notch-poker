@@ -343,13 +343,33 @@ final class HoldemEngine: ObservableObject {
     // MARK: - Street Progression
 
     private func afterAction(actorIsPlayer: Bool) {
-        // Check if street betting is complete:
-        // Both players have equal bets AND at least 2 actions occurred on this street
-        // (OR one player is all-in with bets covered).
         let betsEven = (playerBet == botBet)
         let someoneAllIn = (playerChips == 0 || botChips == 0)
 
-        if someoneAllIn && (betsEven || (actorIsPlayer && playerBet >= botBet) || (!actorIsPlayer && botBet >= playerBet)) {
+        // Short-stack all-in call: if the acting player went all-in for LESS than the opponent's bet,
+        // refund the uncalled excess so total chips remain conserved, then run out to showdown.
+        if someoneAllIn && !betsEven {
+            if actorIsPlayer && playerChips == 0 && playerBet < botBet {
+                let refund = botBet - playerBet
+                botBet -= refund
+                botChips += refund
+                pot -= refund
+                turn = .none
+                runOutBoardToShowdown()
+                return
+            }
+            if !actorIsPlayer && botChips == 0 && botBet < playerBet {
+                let refund = playerBet - botBet
+                playerBet -= refund
+                playerChips += refund
+                pot -= refund
+                turn = .none
+                runOutBoardToShowdown()
+                return
+            }
+        }
+
+        if betsEven && someoneAllIn {
             turn = .none
             runOutBoardToShowdown()
             return
@@ -367,7 +387,7 @@ final class HoldemEngine: ObservableObject {
             scheduleBotMove()
         } else {
             turn = .player
-            statusText = playerToCall > 0 ? "Call $\(playerToCall)?" : "Your turn"
+            statusText = playerToCall > 0 ? "Call $\(min(playerToCall, playerChips))?" : "Your turn"
         }
     }
 
