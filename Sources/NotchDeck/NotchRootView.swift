@@ -128,6 +128,10 @@ struct NotchRootView: View {
                 Text("Notch Casino")
                     .font(.system(size: 11, weight: .bold, design: .rounded))
                     .foregroundColor(.white.opacity(0.94))
+                Text("\(store.unlockedCount)/\(CasinoGame.allCases.count)")
+                    .font(.system(size: 8.5, weight: .black, design: .rounded))
+                    .foregroundColor(.white.opacity(0.45))
+                    .monospacedDigit()
             }
 
             // Glowing shared bankroll wallet pill
@@ -200,61 +204,63 @@ struct NotchRootView: View {
         .padding(.horizontal, 2)
     }
 
-    // MARK: - Unlockable Game Dock Strip
+    // MARK: - Unlockable Scrollable Game Dock Strip
 
     private var gameDockStrip: some View {
-        HStack(spacing: 4) {
-            ForEach(CasinoGame.allCases) { game in
-                let unlocked = store.isUnlocked(game)
-                let selected = (store.pendingUnlockGame == nil && store.activeGame == game) || store.pendingUnlockGame == game
-                let affordable = store.canUnlock(game)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(CasinoGame.allCases) { game in
+                    let unlocked = store.isUnlocked(game)
+                    let selected = (store.pendingUnlockGame == nil && store.activeGame == game) || store.pendingUnlockGame == game
+                    let affordable = store.canUnlock(game)
 
-                Button {
-                    store.selectGame(game)
-                } label: {
-                    HStack(spacing: 2.5) {
-                        Text(game.emoji)
-                            .font(.system(size: 9.5))
-                            .opacity(unlocked ? 1 : 0.65)
-                        if unlocked {
-                            Text(game.title)
-                                .font(.system(size: 8.8, weight: .black, design: .rounded))
-                                .foregroundColor(selected ? .black : .white.opacity(0.84))
-                                .lineLimit(1)
-                        } else {
-                            Image(systemName: affordable ? "lock.open.fill" : "lock.fill")
-                                .font(.system(size: 7.5, weight: .bold))
-                                .foregroundColor(affordable ? Theme.holdAmber : .white.opacity(0.42))
-                            Text("$\(game.unlockCost)")
-                                .font(.system(size: 8, weight: .bold, design: .rounded))
-                                .foregroundColor(affordable ? Theme.holdAmber : .white.opacity(0.42))
-                                .monospacedDigit()
+                    Button {
+                        store.selectGame(game)
+                    } label: {
+                        HStack(spacing: 2.5) {
+                            Text(game.emoji)
+                                .font(.system(size: 9.5))
+                                .opacity(unlocked ? 1 : 0.65)
+                            if unlocked {
+                                Text(game.title)
+                                    .font(.system(size: 8.8, weight: .black, design: .rounded))
+                                    .foregroundColor(selected ? .black : .white.opacity(0.84))
+                                    .lineLimit(1)
+                            } else {
+                                Image(systemName: affordable ? "lock.open.fill" : "lock.fill")
+                                    .font(.system(size: 7.5, weight: .bold))
+                                    .foregroundColor(affordable ? Theme.holdAmber : .white.opacity(0.42))
+                                Text("$\(game.unlockCost)")
+                                    .font(.system(size: 8, weight: .bold, design: .rounded))
+                                    .foregroundColor(affordable ? Theme.holdAmber : .white.opacity(0.42))
+                                    .monospacedDigit()
+                            }
                         }
+                        .padding(.horizontal, 7.5)
+                        .padding(.vertical, 3.5)
+                        .background(
+                            Capsule()
+                                .fill(
+                                    selected
+                                        ? (unlocked ? game.accent : Color.white.opacity(0.18))
+                                        : (affordable ? Theme.holdAmber.opacity(0.14) : Color.white.opacity(0.06))
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .stroke(
+                                            affordable && !selected ? Theme.holdAmber.opacity(0.68) : Color.clear,
+                                            lineWidth: 1
+                                        )
+                                )
+                        )
                     }
-                    .padding(.horizontal, 6.5)
-                    .padding(.vertical, 3.5)
-                    .frame(maxWidth: .infinity)
-                    .background(
-                        Capsule()
-                            .fill(
-                                selected
-                                    ? (unlocked ? game.accent : Color.white.opacity(0.18))
-                                    : (affordable ? Theme.holdAmber.opacity(0.14) : Color.white.opacity(0.06))
-                            )
-                            .overlay(
-                                Capsule()
-                                    .stroke(
-                                        affordable && !selected ? Theme.holdAmber.opacity(0.65) : Color.clear,
-                                        lineWidth: 1
-                                    )
-                            )
-                    )
+                    .buttonStyle(.plain)
+                    .help(unlocked ? game.pitch : "Unlock \(game.title) for $\(game.unlockCost)")
                 }
-                .buttonStyle(.plain)
-                .help(unlocked ? game.pitch : "Unlock \(game.title) for $\(game.unlockCost)")
             }
+            .padding(.horizontal, 1)
         }
-        .frame(height: 22)
+        .frame(height: 23)
     }
 
     // MARK: - Active Game Switcher
@@ -268,14 +274,26 @@ struct NotchRootView: View {
             SlotsGameView(store: store)
         case .blackjack:
             BlackjackGameView(store: store)
+        case .dice:
+            DiceGameView(store: store)
         case .mines:
             MinesGameView(store: store)
+        case .hilo:
+            HiLoGameView(store: store)
         case .crash:
             CrashGameView(store: store)
+        case .limbo:
+            LimboGameView(store: store)
         case .roulette:
             RouletteGameView(store: store)
+        case .keno:
+            KenoGameView(store: store)
         case .plinko:
             PlinkoGameView(store: store)
+        case .towers:
+            TowersGameView(store: store)
+        case .pump:
+            PumpGameView(store: store)
         }
     }
 

@@ -4,10 +4,16 @@ enum CasinoGame: String, CaseIterable, Identifiable {
     case holdem
     case slots
     case blackjack
+    case dice
     case mines
+    case hilo
     case crash
+    case limbo
     case roulette
+    case keno
     case plinko
+    case towers
+    case pump
 
     var id: String { rawValue }
 
@@ -16,10 +22,16 @@ enum CasinoGame: String, CaseIterable, Identifiable {
         case .holdem: return "Hold'em"
         case .slots: return "Slots"
         case .blackjack: return "21"
+        case .dice: return "Dice"
         case .mines: return "Mines"
+        case .hilo: return "Hi-Lo"
         case .crash: return "Crash"
+        case .limbo: return "Limbo"
         case .roulette: return "Wheel"
+        case .keno: return "Keno"
         case .plinko: return "Plinko"
+        case .towers: return "Towers"
+        case .pump: return "Pump"
         }
     }
 
@@ -28,10 +40,16 @@ enum CasinoGame: String, CaseIterable, Identifiable {
         case .holdem: return "♠️"
         case .slots: return "🎰"
         case .blackjack: return "🃏"
+        case .dice: return "🎲"
         case .mines: return "💣"
+        case .hilo: return "🔼"
         case .crash: return "🚀"
+        case .limbo: return "⚡️"
         case .roulette: return "🎯"
+        case .keno: return "🔢"
         case .plinko: return "⚪️"
+        case .towers: return "🏰"
+        case .pump: return "🎈"
         }
     }
 
@@ -40,10 +58,16 @@ enum CasinoGame: String, CaseIterable, Identifiable {
         case .holdem: return 0
         case .slots: return 0
         case .blackjack: return 350
+        case .dice: return 450
         case .mines: return 600
+        case .hilo: return 800
         case .crash: return 1000
+        case .limbo: return 1250
         case .roulette: return 1600
+        case .keno: return 1850
         case .plinko: return 2400
+        case .towers: return 2800
+        case .pump: return 3600
         }
     }
 
@@ -52,10 +76,16 @@ enum CasinoGame: String, CaseIterable, Identifiable {
         case .holdem: return "1v1 Texas Hold'em vs. 4 rivals"
         case .slots: return "Fast 3-reel turbo slots · up to 25×!"
         case .blackjack: return "Beat the dealer to 21 · 3:2 natural pay"
+        case .dice: return "Slide your odds · roll up to 49×!"
         case .mines: return "Dodge bombs on a 4×4 grid · huge mults!"
+        case .hilo: return "Guess higher/lower · chain huge streaks!"
         case .crash: return "Cash out before the rocket blows up!"
-        case .roulette: return "Spin colors, thirds, or lucky green 0!"
+        case .limbo: return "Pick any target multiplier · up to 100×!"
+        case .roulette: return "Spin colors, odds, or lucky green 0!"
+        case .keno: return "Pick 5 lucky tiles · hit up to 120×!"
         case .plinko: return "Bounce balls down pegs into 12× buckets!"
+        case .towers: return "Climb 5 floors · up to 195× on Hard!"
+        case .pump: return "Inflate the balloon for huge mults — don't pop!"
         }
     }
 
@@ -64,15 +94,21 @@ enum CasinoGame: String, CaseIterable, Identifiable {
         case .holdem: return Theme.chipsBlue
         case .slots: return Theme.holdAmber
         case .blackjack: return Theme.drawMint
+        case .dice: return Color(red: 0.25, green: 0.78, blue: 0.98)
         case .mines: return Theme.multCoral
+        case .hilo: return Color(red: 0.99, green: 0.62, blue: 0.20)
         case .crash: return Theme.charmViolet
+        case .limbo: return Color(red: 0.95, green: 0.85, blue: 0.24)
         case .roulette: return Color(red: 0.98, green: 0.48, blue: 0.24)
+        case .keno: return Color(red: 0.42, green: 0.88, blue: 0.62)
         case .plinko: return Color(red: 0.32, green: 0.84, blue: 0.98)
+        case .towers: return Color(red: 0.76, green: 0.56, blue: 1.0)
+        case .pump: return Color(red: 1.0, green: 0.38, blue: 0.56)
         }
     }
 }
 
-/// Shared persistent bankroll, streaks, unlocks, and bet sizing across all 7 Notch Casino games.
+/// Shared persistent bankroll, streaks, unlocks, and bet sizing across all 13 Notch Casino games.
 @MainActor
 final class CasinoStore: ObservableObject {
     @Published var bankroll: Int {
@@ -96,7 +132,6 @@ final class CasinoStore: ObservableObject {
     private static let bankrollKey = "notchcasino.bankroll"
     private static let unlocksKey = "notchcasino.unlocked"
     private static let biggestKey = "notchcasino.biggestWin"
-
     private var flashWork: DispatchWorkItem?
 
     init() {
@@ -108,6 +143,10 @@ final class CasinoStore: ObservableObject {
         initial.insert(CasinoGame.slots.rawValue)
         self.unlockedRaw = initial
         self.biggestWin = UserDefaults.standard.integer(forKey: Self.biggestKey)
+    }
+
+    var unlockedCount: Int {
+        CasinoGame.allCases.filter { isUnlocked($0) }.count
     }
 
     func isUnlocked(_ game: CasinoGame) -> Bool {
@@ -162,7 +201,15 @@ final class CasinoStore: ObservableObject {
         if payout > biggestWin {
             biggestWin = payout
         }
-        showFlash(netLabel ?? "+$\(payout)", positive: true)
+        // Playful retention bonus: every 5 wins in a row sparks a tiny hot-streak bonus!
+        if streak > 0 && streak % 5 == 0 {
+            let bonus = 50
+            bankroll += bonus
+            showFlash("🔥\(streak) +$\(bonus)!", positive: true)
+            SoundEngine.shared.playStageClear()
+        } else {
+            showFlash(netLabel ?? "+$\(payout)", positive: true)
+        }
     }
 
     func registerLoss(amount: Int) {

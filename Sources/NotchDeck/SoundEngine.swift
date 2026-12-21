@@ -217,4 +217,19 @@ final class SoundEngine {
         }
         playSamples(out)
     }
+
+    func playPumpInflate(level: Int) {
+        let base = 220.0 * pow(1.13, Double(min(level, 12)))
+        playSamples(synthTone(freqStart: base, freqEnd: base * 1.32, duration: 0.095, volume: 0.24, wave: "sine"))
+    }
+
+    func playBalloonPop() {
+        let total = Int(sampleRate * 0.16)
+        var out = [Float](repeating: 0, count: total)
+        let snap = synthCardFlick(duration: 0.11, volume: 0.90)
+        let thump = synthTone(freqStart: 280, freqEnd: 52, duration: 0.14, volume: 0.34, wave: "triangle")
+        for i in 0..<min(total, snap.count) { out[i] += snap[i] }
+        for i in 0..<min(total, thump.count) { out[i] += thump[i] }
+        playSamples(out)
+    }
 }
